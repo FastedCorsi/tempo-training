@@ -1,0 +1,472 @@
+import {unlock,save,revision,seal,readChanges,compare,unpack} from './vault.js'
+import {download,buildExcel} from './excel.js'
+
+const $=(selector,root=document)=>root.querySelector(selector)
+const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
+const app=$('#app'),modal=$('#modal'),gate=$('#gate')
+const paths={
+  lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 5v2',
+  eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0',
+  off:'M3 3l18 18M9 5q7-2 13 7l-3 4M6 6l-4 6q6 10 15 6',
+  arrow:'M3 12h17m-7-7 7 7-7 7',back:'M21 12H4m7-7-7 7 7 7',
+  shield:'M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5L12 2ZM8 12l3 3 5-6',
+  file:'M14 2H5v20h14V7l-5-5v6h5M9 14l3-3 3 3m-3-3v7',
+  home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  plan:'M2 10v4m3-8v12m3-14v16M8 12h8m0-8v16m3-14v12m3-8v4',
+  logs:'M2 13h5l3-9 4 16 3-10 2 3h3',
+  library:'M3 4v16M7 4v16m4-16v16m4-16 5 16',
+  profile:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
+  settings:'M3 6h7m4 0h7m-18 6h12m4 0h2M3 18h2m4 0h12M14 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0m5 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  transfer:'M3 7h17l-4-4m4 14H3l4 4',close:'M6 6l12 12M6 18 18 6',next:'M9 5l7 7-7 7',
+  date:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2zM3 10h18M8 3v4m8-4v4',
+  check:'M4 12l5 5L20 6',plus:'M4 12h16M12 4v16',edit:'M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4',
+  down:'M12 3v12l5-5m-5 5-5-5M4 15v5h16v-5',
+  search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5',
+  timer:'M20 14a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM9 2h6m-3 4V2m0 12 3-4',
+  help:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 4 3l-1 1v1m0 3v.2',
+  trash:'M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7',
+  target:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0Zm-5 0v.1'
+}
+const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`
+$$('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon))
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const pretty=value=>esc(value||'—').replaceAll('\n','<br>')
+const number=n=>String(n).padStart(2,'0')
+const today=()=>new Date().toLocaleDateString('sv-SE')
+const date=(v,options={weekday:'long',day:'numeric',month:'long'})=>v?new Date(v+'T12:00:00').toLocaleDateString('fr-FR',options):'Sans date'
+const compact=v=>date(v,{day:'numeric',month:'short',year:'numeric'})
+const clean=s=>String(s||'').trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase()
+const join=(...items)=>items.filter(Boolean).map(esc).join(' · ')
+const btn=(a,label,symbol='',cl='secondary',id='')=>`<button type="button" class="${cl}" data-a="${a}" data-id="${esc(id)}">${symbol?icon(symbol):''}${esc(label)}</button>`
+const tool=(a,label,symbol,id='')=>`<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" data-a="${a}" data-id="${esc(id)}">${icon(symbol)}</button>`
+const nav=(page,label)=>`<button type="button" class="navlink" data-a="page" data-id="${page}" ${view===page||view==='session'&&page==='plan'?'aria-current="page"':''}>${icon(page)}${label}</button>`
+let session,source,db,view='home',current='',returnPage='home',toastTimer,expire=0,epoch=0
+let onSubmit=null
+function notice(msg) {
+  const box=$('#toast')
+  if(modal.open) modal.append(box)
+  box.textContent=msg
+  box.hidden=false
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>box.hidden=true,4500)
+}
+function model(changes) {
+  const records={...source.base}
+  for(const [id,entry] of Object.entries(changes)) records[id]=entry.value
+  const byKind=kind=>Object.entries(records).filter(([,v])=>v?.kind===kind).map(([id,v])=>({...v,id}))
+  return {profile:records.profile.fields,refs:records.refs.lists,plans:byKind('plan'),library:byKind('exercise'),logs:byKind('log')}
+}
+const sortDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')
+const schedule=()=>db.plans.filter(p=>p.title).sort(sortDate)
+const orderedLogs=()=>[...db.logs].sort((a,b)=>b.fields[0].localeCompare(a.fields[0]))
+const linked=id=>orderedLogs().find(l=>l.planId===id)
+const state=p=>linked(p.id)?.fields[1]||'Planifiée'
+const label=p=>`<span class="state ${state(p)==='Réalisée'?'done':''}">${esc(state(p))}</span>`
+function closeModal(){
+  document.body.append($('#toast'))
+  modal.close()
+  modal.replaceChildren()
+  modal.className=''
+  onSubmit=null
+}
+function lock(){
+  epoch++
+  closeModal()
+  session=source=db=null
+  current=''
+  view=returnPage='home'
+  app.replaceChildren()
+  app.hidden=true
+  gate.hidden=false
+  $('#toast').hidden=true
+  $('#toast').textContent=''
+  $('#code').value=''
+  $('#error').textContent=''
+  showKey(false)
+  window.scrollTo(0,0)
+}
+function activity(){
+  if(!session) return
+  if(Date.now()>expire) return lock()
+  expire=Date.now()+30*60*1000
+}
+for(const name of ['pointerdown','keydown','scroll']) document.addEventListener(name,activity,{capture:true,passive:true})
+setInterval(()=>{if(session&&Date.now()>expire) lock()},5000)
+window.addEventListener('pagehide',lock)
+document.addEventListener('visibilitychange',()=>{if(session&&Date.now()>expire) lock()})
+window.addEventListener('storage',e=>{if(session&&(e.key===session.store||!e.key)){lock();notice('Carnet mis à jour dans un autre onglet. Rouvre-le pour continuer.')}})
+
+function showKey(show) {
+  $('#code').type=show?'text':'password'
+  const toggle=$('[data-a="eye"]')
+  toggle.innerHTML=icon(show?'off':'eye')
+  toggle.setAttribute('aria-label',show?'Masquer le code':'Afficher le code')
+}
+$('#enter').onsubmit=async e=>{
+  e.preventDefault()
+  const token=++epoch
+  const button=$('#unlock')
+  const error=$('#error')
+  error.textContent=''
+  button.disabled=true
+  button.textContent='Ouverture…'
+  try {
+    const result=await unlock($('#code').value)
+    if(token!==epoch) return
+    if(!result) {
+      error.textContent='Code incorrect. Vérifie ton fichier d’accès.'
+      $('#code').select()
+      return
+    }
+    source=result.source
+    db=model(result.changes)
+    session=result
+    expire=Date.now()+30*60*1000
+    gate.hidden=true
+    app.hidden=false
+    $('#code').value=''
+    showKey(false)
+    go('home')
+  }catch{
+    lock()
+    error.textContent='Ouverture impossible. Vérifie ta connexion et autorise le stockage local dans ton navigateur.'
+  }finally{
+    button.disabled=false
+    button.innerHTML='Ouvrir mon carnet '+icon('arrow')
+  }
+}
+$('#keyfile').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file || file.size>8192) return $('#error').textContent='Choisis le petit fichier d’accès .txt.'
+  const value=(await file.text()).match(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){5}\r?$/m)
+  if(!value) return $('#error').textContent='Ce fichier ne contient pas de code Tempo.'
+  $('#code').value=value[0].trim()
+  $('#enter').requestSubmit()
+}
+function go(next,id='',stay=false) {
+  if(next==='session'&&view!=='session') returnPage=view
+  view=next
+  current=id
+  render()
+  if(!stay) window.scrollTo(0,0)
+}
+function render(){
+  const pages={home,plan,logs,profile,library,session:detail,settings}
+  app.innerHTML=`<header><div class="head inner">
+    <button class="brand" data-a="page" data-id="home" aria-label="Tempo, accueil"><img src="assets/tempo.svg" alt="">TEMPO</button>
+    <nav>${nav('home','Accueil')}${nav('plan','Programme')}${nav('logs','Suivi')}${nav('library','Exercices')}${nav('profile','Profil')}</nav>
+    <div class="headtools">${btn('export','Excel','down','secondary small')}${tool('exchange','Échanges','transfer')}${tool('page','Paramètres','settings','settings')}${tool('lock','Verrouiller le carnet','lock')}</div>
+    </div></header>
+    <main class="inner content">${pages[view]()}</main>
+    <footer class="inner"><span>${icon('shield')}${session.role==='coach'?'Coach':'Athlète'} · Données chiffrées sur cet appareil</span>
+      <div>${btn('exchange','Échanges','transfer','plain')}${btn('help','Mode d’emploi','help','plain')}</div>
+    </footer>`
+}
+const heading=(title,actions='',kicker='')=>`<div class="heading"><div>${kicker?`<div class="eyebrow">${esc(kicker)}</div>`:''}<h1>${esc(title)}</h1></div><div class="actions">${actions}</div></div>`
+const empty=(title,text,action='')=>`<div class="empty panel">${icon('plan')}<h3>${title}</h3><p>${text}</p>${action}</div>`
+function sessionCard(p,i) {
+  return `<button type="button" class="sessionCard panel" data-a="open" data-id="${esc(p.id)}">
+    <div class="row"><span class="eyebrow">${esc(date(p.date))}</span>${label(p)}</div>
+    <div class="row"><strong class="display">${esc(p.title)}</strong><span class="diagonal">${icon('arrow')}</span></div>
+    <div class="sub">${icon('plan')}${join(p.moves.length+' exercices',p.block)}</div>
+    </button>`
+}
+function home(){
+  const planned=schedule()
+  const complete=orderedLogs().filter(l=>l.fields[1]==='Réalisée')
+  const remaining=planned.filter(p=>!['Réalisée','Annulée'].includes(state(p)))
+  const next=remaining.find(p=>p.date>=today())||remaining[0]||planned[0]
+  const week=next?.week
+  const rate=planned.length?Math.round(100*complete.length/planned.length):0
+  const user=db.profile.B4.trim().split(/\s+/)[0]
+  const title=session.role==='coach'?`Suivi de ${user||'l’athlète'}`:`Bonjour${user?', '+user:''}`
+  const list=planned.filter(p=>p.week===week)
+  return `${heading(title,btn('log','Saisir une séance','plus','secondary'),session.role==='coach'?'Espace coach':'Espace athlète')}
+    <div class="heroGrid">
+    ${next?`<section class="hero panel">
+      <div class="eyebrow"><span class="dot"></span>${remaining.length?'Prochaine séance':'Séance du programme'}</div>
+      <h2 class="display">${esc(next.title)}</h2>
+      <div class="meta"><span>${icon('date')}${esc(date(next.date))}</span><span>${icon('plan')}${next.moves.length} exercices</span></div>
+      <button class="primary" data-a="open" data-id="${next.id}">Voir la séance ${icon('arrow')}</button>
+      </section>`:empty('Programme vide','Ajoute ta première séance.',btn('editplan','Ajouter','plus'))}
+      <section class="panel progress">
+      <div class="row"><h2>Progression</h2>${tool('page','Suivi des séances','next','logs')}</div>
+      <div class="meter"><div class="ring"><svg viewBox="0 0 110 110" aria-hidden="true"><circle cx="55" cy="55" r="48"/><circle cx="55" cy="55" r="48" pathLength="100" stroke-dasharray="${Math.min(rate,100)} 100"/></svg><strong>${rate}<small>%</small></strong></div>
+        <div><b>${complete.length} <span>/ ${planned.length}</span></b><p>Séances réalisées</p></div></div>
+      <div class="line"><span>Dernière séance</span><b>${complete.length?compact(complete[0].fields[0]):'Aucune'}</b></div>
+      <div class="line"><span>Objectif</span><b>${pretty(db.profile.D4)}</b></div>
+      </section>
+    </div>
+    <div class="sectionheading"><h2>${week?'Semaine '+esc(week):'Mes séances'}</h2>${btn('page','Tout le programme','arrow','link','plan')}</div>
+    <div class="cards">${list.map(sessionCard).join('')}</div>
+    <aside class="hint">${icon('transfer')}<p>Les modifications restent sur ton appareil. Utilise <button data-a="exchange">Échanges</button> pour envoyer ou recevoir une mise à jour.</p></aside>`
+}
+function plan(){
+  const weeks=Map.groupBy?Map.groupBy(schedule(),p=>p.week):schedule().reduce((m,p)=>m.set(p.week,[...(m.get(p.week)||[]),p]),new Map())
+  const drafts=db.plans.filter(p=>!p.title)
+  return heading('Programme',btn('editplan','Ajouter une séance','plus','primary'),'Planification')+
+    Array.from(weeks,([week,list])=>`<div class="sectionheading"><h2>Semaine ${esc(week||'—')}</h2><span class="sub">${list.length} séance(s)</span></div><div class="cards">${list.map(sessionCard).join('')}</div>`).join('')+
+    (drafts.length?`<h2 class="sectionheading">Brouillons</h2>`+drafts.map(p=>`<article class="row panel padded"><div><h3>Semaine ${esc(p.week)}</h3><p>Cette ligne incomplète ne compte pas comme séance planifiée.</p></div>${btn('editplan','Compléter','edit','secondary',p.id)}</article>`).join(''):'')
+}
+const spaced=t=>esc(t).replace(/(\d)à(?=\d)/g,'$1 à ').replace(/(\d)(kg|min|s)\b/g,'$1 $2')
+function detail(){
+  const p=db.plans.find(p=>p.id===current)
+  if(!p) return plan()
+  const log=linked(p.id)
+  const rows=p.moves.map((m,i)=>{
+    const flag=/kg\s*\d/i.test(m.load)||/kg/i.test(m.reps)
+    return `<tr><td>${number(i+1)}</td><th scope="row">${esc(m.name)}${flag?'<small class="flag">À confirmer avec le coach</small>':''}</th>
+      ${['sets','reps','load','tempo'].map((k,j)=>`<td data-label="${esc(source.planLabels[6+j])}">${spaced(m[k])||'—'}</td>`).join('')}</tr>`
+  })
+  return `${btn('page',returnPage==='home'?'Accueil':'Programme','back','plain back',returnPage)}
+    ${heading(p.title,tool('editplan','Modifier la séance','edit',p.id)+btn('log',log?'Modifier le suivi':'Saisir le suivi','logs','primary',p.id),'Semaine '+p.week+'  /  '+date(p.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}
+    <section class="panel padded recap"><div class="meta">${label(p)}<span>${icon('plan')}${esc(p.block)} · ${p.moves.length} exercices</span><span>${icon('timer')}Repos ${spaced(p.rest)||'—'}</span><span>RPE ${esc(p.rpe||'—')} · RIR ${esc(p.rir||'—')}</span></div>
+    ${p.note?`<p>${esc(p.note.replace(/\s+/g,' '))}</p>`:''}</section>
+    <section class="panel table"><table><thead><tr><th>N°</th><th>Exercice</th><th>Séries</th><th>Répétitions</th><th>Charge</th><th>Tempo</th></tr></thead><tbody>${rows.join('')}</tbody></table></section>
+    <details class="panel padded"><summary>Charge, RPE et RIR</summary>${source.tips.slice(0,3).map(t=>`<p>${esc(t)}</p>`).join('')}</details>`
+}
+function logs(){
+  const entries=orderedLogs()
+  const level=entries.filter(l=>l.fields[1]==='Réalisée')
+  return heading('Suivi',btn('log','Saisir une séance','plus','primary'),'Journal d’entraînement')+
+    (!entries.length?empty('Aucune séance enregistrée','Après ton entraînement, note les charges, les répétitions et ton ressenti.',btn('page','Voir le programme','plan','secondary','plan')):
+    `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.reduce((total,l)=>total+Number(l.fields[3]),0)} min</span></div>`+
+    entries.map(({id,fields:f})=>`<article class="panel padded log"><div class="row"><div><span class="eyebrow">${join(compact(f[0]),f[1])}</span><h2>${esc(f[2])}</h2></div>${tool('editlog','Modifier le suivi','edit',id)}</div>
+      <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl></article>`).join(''))
+}
+const pair=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${pretty(value)}</dd></div>`
+function library(){
+  return heading('Exercices',btn('exercise','Ajouter un exercice','plus','primary'),'Bibliothèque')+
+    `<label class="search">${icon('search')}<input id="search" type="search" placeholder="Rechercher un exercice, une zone, du matériel…" aria-label="Rechercher un exercice"></label>
+    <div class="shelf">${db.library.map(({id,fields:f})=>`<article class="panel padded fiche"><div class="row"><div class="eyebrow">${esc(f[0])}</div>${tool('exercise','Modifier la fiche','edit',id)}</div>
+      <h2>${esc(f[1])}</h2><p>${esc(f[2])}</p><div class="sub">${icon('plan')}${join(f[3],f[4])}</div>
+      <details><summary>Consignes et variantes</summary><dl>${f.slice(5).map((v,i)=>pair(source.exerciseLabels[i+5],v)).join('')}</dl></details></article>`).join('')}</div>
+      <p id="none" ${db.library.length?'hidden':''}>Aucun exercice trouvé.</p>`
+}
+function profile(){
+  return heading('Profil athlète',btn('editprofile','Modifier','edit','primary'),db.profile.B4)+
+    `<div class="shelf">${['Informations générales','Informations sportives'].map((title,i)=>`<section class="panel padded"><h2>${title}</h2>
+    <dl class="rows">${source.profileKeys.slice(i*10,10+i*10).map((key,j)=>pair(source.profileLabels[i*10+j],db.profile[key])).join('')}</dl></section>`).join('')}</div>`
+}
+function settings(){
+  return heading('Paramètres',btn('refs','Modifier les listes','edit','primary'),'Listes de référence')+
+    `<div class="cards">${db.refs.map((list,i)=>`<section class="panel padded"><h2>${esc(source.refNames[i])}</h2><ul>${list.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></section>`).join('')}</div>`
+}
+
+function dialog(title,content,submitAction=null,wide=false,actions='') {
+  document.body.append($('#toast'))
+  $('#toast').hidden=true
+  modal.className=wide?'wide':''
+  modal.innerHTML=`<form id="edit" autocomplete="off"><div class="row modalhead"><h2 id="modal-heading">${esc(title)}</h2>${tool('close','Fermer','close')}</div>
+    <div class="body">${content}<p role="alert" id="issue"></p></div>
+    ${submitAction?`<div class="bar">${actions}${btn('close','Annuler')}<button class="primary">Enregistrer</button></div>`:''}</form>`
+  onSubmit=submitAction
+  if(!modal.open) modal.showModal()
+  modal.scrollTop=0
+}
+modal.addEventListener('cancel',e=>{e.preventDefault();closeModal()})
+modal.addEventListener('submit',async e=>{
+  e.preventDefault()
+  const submit=onSubmit
+  if(!submit) return
+  const form=e.target
+  const button=$('button.primary:not([type="button"])',form)
+  if(button.disabled) return
+  button.disabled=true
+  try {
+    await submit(new FormData(form))
+  } catch(err){
+    const issue=$('#issue',form)
+    const msg=err.message==='stale'?'Le carnet a changé. Rouvre-le avant de réessayer.':'Impossible d’enregistrer. Vérifie l’espace disponible sur cet appareil.'
+    issue.textContent=msg
+    issue.scrollIntoView({block:'nearest'})
+  }finally{button.disabled=false}
+})
+async function commit(changes,removed=false) {
+  const ref=session,token=epoch
+  const next=model(changes)
+  await save(ref,changes,()=>token===epoch)
+  if(token!==epoch) return
+  db=next
+  closeModal()
+  if(view==='session'&&!db.plans.some(p=>p.id===current)) go('plan')
+  else render()
+  notice(removed?'Élément supprimé sur cet appareil.':'Enregistré sur cet appareil.')
+}
+const update=(id,value)=>commit({...session.changes,[id]:revision(value,session.changes[id])},!value)
+const del=id=>id?tool('remove','Supprimer','trash',id):''
+const val=(form,name)=>String(form.get(name)||'').trim()
+const choices=list=>list.map(v=>`<option value="${esc(v)}"></option>`).join('')
+const options=(list,value)=>list.map(v=>`<option ${v===value?'selected':''} value="${esc(v)}">${esc(v||'—')}</option>`).join('')
+function field(name,title,value='',kind='text',extra='',list=null,full=false) {
+  const attr=`name="${name}" ${extra}`
+  const values=list?`list="l${name}"`:''
+  const widget=kind==='area'?`<textarea ${attr} maxlength="12000">${esc(value)}</textarea>`:
+    Array.isArray(kind)?`<select ${attr}>${options(kind,value)}</select>`:
+    `<input type="${kind}" ${attr} ${values} value="${esc(value)}" maxlength="512">${list?`<datalist id="l${name}">${choices(list)}</datalist>`:''}`
+  return `<label class="${full?'full':''}">${esc(title)}${widget}</label>`
+}
+const grid=body=>`<div class="fields">${body}</div>`
+function editProfile() {
+  const suggestions={B7:db.refs[0],D4:db.refs[1],D5:db.refs[1],B10:db.refs[3]}
+  dialog('Modifier le profil',grid(source.profileKeys.map((k,i)=>field(k,source.profileLabels[i],db.profile[k],+k.slice(1)>=11?'area':'text',k==='B4'?'required':'',suggestions[k])).join('')),
+    form=>update('profile',{kind:'profile',fields:Object.fromEntries(source.profileKeys.map(k=>[k,val(form,k)]))}),true)
+}
+function editRefs() {
+  dialog('Listes de référence','<p>Écris une valeur par ligne. Ces listes servent de suggestions dans les formulaires.</p>'+grid(db.refs.map((list,i)=>field('v'+i,source.refNames[i],list.join('\n'),'area','rows="10"')).join('')),
+    form=>update('refs',{kind:'refs',lists:db.refs.map((_,i)=>val(form,'v'+i).split('\n').map(s=>s.trim()).filter(Boolean))}),true)
+}
+function editExercise(id) {
+  const record=db.library.find(r=>r.id===id)
+  const suggestions={3:db.refs[3],4:db.refs[0]}
+  dialog(record?'Modifier la fiche':'Nouvel exercice',grid(source.exerciseLabels.map((t,i)=>field('x'+i,t,record?.fields[i],i>4?'area':'text',i===1?'required':'',suggestions[i],i>=4)).join('')),
+    form=>update(id||crypto.randomUUID(),{kind:'exercise',fields:source.exerciseLabels.map((_,i)=>val(form,'x'+i))}),true,del(id))
+}
+const moveKeys=['name','sets','reps','load','tempo']
+function moveRow(move={}) {
+  return `<div class="move">${moveKeys.map((k,i)=>field(k,source.planLabels[5+i],move[k],'text',i===0?'required list="names"':i===4?'list="methods"':'')).join('')}${tool('less','Retirer cet exercice','close')}</div>`
+}
+function editPlan(id) {
+  const p=db.plans.find(p=>p.id===id)||{week:'1'}
+  const fields=[field('week','Semaine',p.week,'number','min="1" required'),field('date','Date prévue',p.date,'date','required'),
+    field('title','Séance',p.title,'text','required',db.refs[2]),field('block','Bloc',p.block,'text','',source.blocks),field('rest','Repos',p.rest),
+    field('rpe','RPE',p.rpe),field('rir','RIR',p.rir),field('note','Consignes / variante',p.note,'area','',null,true)]
+  const names=db.library.map(e=>e.fields[1])
+  dialog(p.title?'Modifier la séance':'Nouvelle séance',grid(fields.join(''))+
+    `<h3>Exercices</h3><datalist id="names">${choices(names)}</datalist><datalist id="methods">${choices(db.refs[4])}</datalist>
+    <div id="moves">${(p.moves?.length?p.moves:[{}]).map(moveRow).join('')}</div>
+    ${btn('more','Ajouter un exercice','plus')}<details><summary>Charge, RPE et RIR</summary>${source.tips.slice(0,3).map(t=>`<p>${esc(t)}</p>`).join('')}</details>`,
+    form=>{
+      const moves=$$('.move',modal).map(el=>Object.fromEntries(moveKeys.map(k=>[k,$(`[name="${k}"]`,el).value.trim()])))
+      const title=val(form,'title')
+      const when=val(form,'date')
+      if(!title||!moves.length||moves.some(m=>!m.name)) return $('#issue').textContent='Renseigne la séance et chaque exercice.'
+      const record={kind:'plan',moves,day:date(when,{weekday:'long'}).toUpperCase()}
+      for(const k of ['title','week','date','block','rest','rpe','rir','note']) record[k]=val(form,k)
+      return update(id||crypto.randomUUID(),record)
+    },true,del(id))
+}
+function editLog(id,planId) {
+  const record=id?db.logs.find(e=>e.id===id):linked(planId||'none')
+  const p=db.plans.find(p=>p.id===(record?.planId||planId))
+  const f=record?.fields||[today(),'Réalisée',p?.title||'']
+  const types=['date',source.statuses,'text','number','number','number','text','number','number','number',['',...source.pain],'area']
+  const attrs=['required','required','required','min="0" step="1"','min="0" max="10" step="any"','min="0" max="24" step="any"','','step="any" min="0"','step="1" min="0"','min="1" max="10" step="any"','','']
+  const menu=`<label class="full">Séance du programme<select name="planId"><option value="">Hors programme</option>${schedule().map(s=>`<option value="${s.id}" ${s.id===p?.id?'selected':''}>${join(s.title,compact(s.date))}</option>`).join('')}</select></label>`
+  const hints={2:db.refs[2],6:Array.from(new Set([...db.plans.flatMap(p=>p.moves.map(m=>m.name)),...db.library.map(e=>e.fields[1])]))}
+  dialog(record?'Modifier le suivi':'Saisir une séance',grid(menu+source.logLabels.map((t,i)=>field('v'+i,t,f[i],types[i],attrs[i],hints[i],i===11)).join(''))+`<p>${esc(source.tips[3])}</p>`,
+    form=>{
+      const link=val(form,'planId')
+      if(link&&db.logs.some(l=>l.planId===link&&l.id!==record?.id)) return $('#issue').textContent='Cette séance a déjà un suivi. Modifie-le dans le journal ou choisis « Hors programme ».'
+      // Separate devices creating a result for the same session must resolve a conflict on import.
+      const logId=link?'log-'+link:record&&!record.planId?record.id:crypto.randomUUID()
+      const value={kind:'log',planId:link,fields:source.logLabels.map((_,i)=>val(form,'v'+i))}
+      if(record&&record.id!==logId) {
+        const changes=session.changes
+        return commit({...changes,[record.id]:revision(null,changes[record.id]),[logId]:revision(value,changes[logId])})
+      }
+      return update(logId,value)
+    },true,del(record?.id))
+  const planMenu=$('[name=planId]',modal)
+  planMenu.onchange=e=>{
+    const pick=db.plans.find(s=>s.id===e.target.value)
+    if(pick) $('[name=v2]',modal).value=pick.title
+  }
+}
+function exportPanel() {
+  dialog('Télécharger en Excel',`<p>Les six onglets sont réunis dans un seul classeur Excel.</p>
+    <div class="stack">${btn('xlsx','Télécharger le carnet à jour (.xlsx)','down','primary')}
+    ${btn('original','Télécharger le fichier d’origine (.xlsx)','down')}</div>
+    <aside class="hint">${icon('lock')}<p>Ces fichiers Excel contiennent les informations privées en clair. Garde-les dans un endroit sûr.</p></aside>`)
+}
+function exchange() {
+  dialog('Échanges',`<p>Les modifications sont conservées dans ce navigateur. Elles ne se synchronisent pas automatiquement.</p>
+    <h3>Envoyer mes modifications</h3><p>Télécharge la sauvegarde chiffrée et envoie-la en privé. Le destinataire l’ouvre avec son propre code.</p>
+    ${btn('send','Exporter un fichier .tempo','down','primary')}
+    <h3>Recevoir une mise à jour</h3><p>Choisis le fichier .tempo reçu pour vérifier les changements avant de les intégrer.</p>
+    ${btn('receive','Importer un fichier .tempo','file')}
+    <aside class="hint">${icon('shield')}<p>Exporte une sauvegarde avant de changer d’appareil ou d’effacer les données du navigateur.</p></aside>`)
+}
+const describe=record=>!record?'Suppression':({plan:join('Séance',record.title,compact(record.date)),log:join('Suivi',record.fields?.[2],record.fields?.[0]),profile:'Profil',exercise:join('Exercice',record.fields?.[1]),refs:'Paramètres'})[record.kind]
+$('#file').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file||!session) return
+  const token=epoch
+  try {
+    const incoming=await readChanges(session.key,await file.text())
+    if(epoch!==token) return
+    const here=session.changes
+    const {additions,conflicts}=compare(here,incoming)
+    if(!Object.keys(additions).length&&!conflicts.length) {
+      closeModal()
+      return notice('Le carnet est déjà à jour.')
+    }
+    const items=Object.entries(additions).map(([id,r])=>`<li>${describe(r.value)||''}${!r.value?' · '+describe(here[id]?.value||source.base[id]):''}</li>`)
+    const conflictFields=conflicts.map(id=>`<div class="conflict">
+      ${field(id,'Modifications simultanées — '+(here[id].value?.title||incoming[id].value?.title||'choisir une version'),'',['','Conserver ici','Utiliser la version reçue'],'required')}
+      ${[here[id],incoming[id]].map((r,i)=>`<details><summary>${i?'Version reçue':'Version locale'}</summary><p>${describe(r.value)}</p><pre>${esc(JSON.stringify(r.value,null,2))}</pre></details>`).join('')}</div>`)
+    dialog('Vérifier l’import',`<p>${items.length} changement(s) et ${conflicts.length} conflit(s). Les autres fiches restent inchangées.</p><ul>${items.join('')}</ul>${conflictFields.join('')}`,form=>{
+      const merged={...here,...additions}
+      for(const id of conflicts) merged[id]=revision((val(form,id)==='Conserver ici'?here:incoming)[id].value,here[id],incoming[id])
+      return commit(merged)
+    })
+  }catch{if(epoch===token) notice('Fichier invalide ou associé à un autre carnet.')}
+}
+document.addEventListener('input',e=>{
+  if(e.target.id!=='search') return
+  const term=clean(e.target.value)
+  $$('.fiche').forEach((el,i)=>el.hidden=!clean(db.library[i].fields.join(' ')).includes(term))
+  $('#none').hidden=!!$('.fiche:not([hidden])')
+})
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('button[data-a]')
+  if(!button) return
+  const {a,id}=button.dataset
+  if(a==='eye') return showKey($('#code').type==='password')
+  if(a==='keyfile') return $('#keyfile').click()
+  if(!session) return
+  switch(a) {
+    case 'lock':return lock()
+    case 'close':return closeModal()
+    case 'page':return go(id)
+    case 'open':return go('session',id)
+    case 'editprofile':return editProfile()
+    case 'refs':return editRefs()
+    case 'exercise':return editExercise(id)
+    case 'editplan':return editPlan(id)
+    case 'log':return editLog(null,id)
+    case 'editlog':return editLog(id)
+    case 'more':
+      $('#moves').insertAdjacentHTML('beforeend',moveRow())
+      $('.move:last-child input').focus()
+      return
+    case 'less':
+      if($$('.move').length>1) button.closest('.move').remove()
+      else notice('Conserve au moins un exercice.')
+      return
+    case 'remove':
+      if(confirm('Supprimer cette fiche du carnet sur cet appareil ?')) {
+        try{await update(id,null)}catch{notice('Suppression impossible. Rouvre ton carnet.')}
+      }
+      return
+    case 'help':return dialog('Mode d’emploi',`<p>${esc(source.intro)}</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}<p>La session se verrouille après 30 minutes d’inactivité.</p>${btn('exchange','Échanges','transfer')}`)
+    case 'export':return exportPanel()
+    case 'exchange':return exchange()
+    case 'receive':return $('#file').click()
+    case 'send':{
+      const token=epoch
+      try{
+        const data=await seal(session.key,session.changes)
+        if(token===epoch) download(data,`Tempo-${today()}.tempo`,'application/octet-stream')
+      }catch{notice('Export impossible.')}
+      return
+    }
+    case 'original':return download(unpack(source.workbook),'Tempo-original.xlsx')
+    case 'xlsx':
+      try {download(buildExcel(source,db),`Tempo-${today()}.xlsx`)}
+      catch {notice('Téléchargement impossible. Tes données restent enregistrées.')}
+      return
+  }
+})

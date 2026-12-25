@@ -1,0 +1,16 @@
+*
+!/.gitignore
+!/.nojekyll
+!/index.html
+!/app.js
+!/vault.js
+!/style.css
+!/carnet.bin
+!/assets/
+!/assets/*.woff2
+!/assets/*-license.txt
+!/assets/*.jpg
+!/assets/tempo.svg
+!/README.md
+!/assets/fflate.js
+!/excel.js
