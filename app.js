@@ -1,5 +1,6 @@
 import {unlock,save,revision,seal,readChanges,compare,unpack} from './vault.js'
 import {download,buildExcel} from './excel.js'
+import {GoogleSession} from './cloud.js'
 
 const $=(selector,root=document)=>root.querySelector(selector)
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
@@ -42,6 +43,8 @@ const tool=(a,label,symbol,id='')=>`<button type="button" class="icon" title="${
 const nav=(page,label)=>`<button type="button" class="navlink" data-a="page" data-id="${page}" ${view===page||['session','training'].includes(view)&&page==='plan'?'aria-current="page"':''}>${icon(page)}${label}</button>`
 let session,source,db,view='home',current='',returnPage='home',toastTimer,expire=0,epoch=0
 let onSubmit=null
+let googleSession=null,googleFrame=null,googleMessage='',expiryTimer
+let sentLogs=new Map()
 function notice(msg) {
   const box=$('#toast')
   if(modal.open) modal.append(box)
@@ -66,6 +69,7 @@ const running=id=>db.training.find(t=>t.planId===id)
 const state=p=>running(p.id)?'En cours':linked(p.id)?.fields[1]||'Planifiée'
 const label=p=>`<span class="state ${state(p)==='Réalisée'?'done':''}">${esc(state(p))}</span>`
 function closeModal(){
+  googleFrame=null
   document.body.append($('#toast'))
   modal.close()
   modal.replaceChildren()
@@ -74,6 +78,7 @@ function closeModal(){
 }
 function lock(){
   epoch++
+  disconnectGoogle()
   activeSave=null
   clearInterval(clockTimer)
   closeModal()
@@ -124,6 +129,14 @@ $('#enter').onsubmit=async e=>{
       return
     }
     source=result.source
+    const config=localStorage.getItem(result.store+'.google')
+    if(config&&source.google&&!source.google.client) {
+      try{
+        const {client,picker}=await readChanges(result.key,config)
+        if(validConfig(client,picker)) Object.assign(source.google,{client,picker})
+      }catch{ /* Une configuration locale illisible ne bloque pas le carnet. */ }
+    }
+    if(token!==epoch) return
     db=model(result.changes)
     session=result
     expire=Date.now()+30*60*1000
@@ -207,7 +220,7 @@ function home(){
     </div>
     <div class="sectionheading"><h2>${week?'Semaine '+esc(week):'Mes séances'}</h2>${btn('page','Tout le programme','arrow','link','plan')}</div>
     <div class="cards">${list.map(sessionCard).join('')}</div>
-    <aside class="hint">${icon('transfer')}<p>Les modifications restent sur ton appareil. Utilise <button data-a="exchange">Échanges</button> pour envoyer ou recevoir une mise à jour.</p></aside>`
+    <aside class="hint">${icon('transfer')}<p>Sauvegarde locale chiffrée. <button data-a="google">${googleLabel()}</button> ou <button data-a="exchange">Échanges</button> pour retrouver tes données sur un autre appareil.</p></aside>`
 }
 function plan(){
   const weeks=Map.groupBy?Map.groupBy(schedule(),p=>p.week):schedule().reduce((m,p)=>m.set(p.week,[...(m.get(p.week)||[]),p]),new Map())
@@ -238,10 +251,12 @@ function logs(){
   const entries=orderedLogs()
   const level=entries.filter(l=>l.fields[1]==='Réalisée')
   return heading('Suivi',btn('log','Saisir une séance','plus','primary'),'Journal d’entraînement')+
+    `<aside class="panel gSummary"><div><h3>Google Sheets</h3><p id="gStatus">${esc(googleStatus())}</p></div>${btn('google',googleLabel(),'transfer','secondary small')}</aside>`+
     (!entries.length?empty('Aucune séance terminée','Ouvre une séance du programme pour démarrer le suivi ou saisis ta séance manuellement.',btn('page','Voir le programme','plan','secondary','plan')):
     `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.some(l=>l.fields[3]!=='')?level.reduce((total,l)=>total+Number(l.fields[3]),0)+' min':'Durée non renseignée'}</span></div>`+
     entries.map(({id,fields:f})=>`<article class="panel padded log"><div class="row"><div><span class="eyebrow">${join(compact(f[0]),f[1])}</span><h2>${esc(f[2])}</h2></div>${tool('editlog','Modifier le suivi','edit',id)}</div>
-      <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl></article>`).join(''))
+      <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl>
+      ${session.changes[id]?.value?.kind==='log'?`<div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>${btn('sendlog','Envoyer à Sheets','transfer','plain',id)}</div>`:''}</article>`).join(''))
 }
 const pair=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${pretty(value)}</dd></div>`
 function library(){
@@ -597,23 +612,30 @@ function editLog(id,planId,finish=null) {
     '<h3>Ressenti</h3>'+grid([4,5,9,10,11].map(i=>fields[i]).join(''))+finish.preview+
     '<h3>Exercice repère</h3><p>Vérifie la série à reporter dans Excel. Tu peux modifier les valeurs proposées.</p>'+grid(finish.select+fields.slice(6,9).join('')):
     grid(menu+fields.join(''))
-  dialog(finish?'Bilan de la séance':record?'Modifier le suivi':'Saisir une séance',content+`<p>${esc(source.tips[3])}</p>`,
-    form=>{
+  const sharing=googleSession?.active&&(googleSession.autoSheet||googleSession.autoDrive)
+  const message=sharing?`<p class="sharing">À l’enregistrement · ${autoLabel()}</p>`:''
+  dialog(finish?'Bilan de la séance':record?'Modifier le suivi':'Saisir une séance',content+`<p>${esc(source.tips[3])}</p>`+message,
+    async form=>{
       const link=finish?planId:val(form,'planId')
       if(!finish&&running(link)) return $('#issue').textContent='Cette séance est en cours. Reprends-la pour enregistrer son bilan.'
       if(link&&db.logs.some(l=>l.planId===link&&l.id!==record?.id)) return $('#issue').textContent='Cette séance a déjà un suivi. Modifie-le dans le journal ou choisis « Hors programme ».'
       // Separate devices creating a result for the same session must resolve a conflict on import.
       const logId=finish?record.id:link?'log-'+link:record&&!record.planId?record.id:crypto.randomUUID()
-      const value={kind:'log',planId:link,fields:source.logLabels.map((_,i)=>val(form,'v'+i))}
+      const old=finish?record.previous:record
+      const value={kind:'log',syncId:old?.syncId||old?.id||crypto.randomUUID(),planId:link,fields:source.logLabels.map((_,i)=>val(form,'v'+i))}
       if(finish){
         value.fields[11]=[value.fields[11],finish.review.summary].filter(Boolean).join('\n\n')
         if(value.fields[11].length>32767) return $('#issue').textContent='Le commentaire dépasse la capacité de la cellule Excel. Raccourcis la saisie.'
       }
+      const account=googleSession
+      const token=epoch
       if(record&&record.id!==logId) {
         const changes=session.changes
-        return commit({...changes,[record.id]:revision(null,changes[record.id]),[logId]:revision(value,changes[logId])})
-      }
-      return update(logId,value)
+        await commit({...changes,[record.id]:revision(null,changes[record.id]),[logId]:revision(value,changes[logId],changes[record.id])})
+      } else await update(logId,value)
+      if(token!==epoch) return
+      if(sharing&&account===googleSession) syncToGoogle(logId,account.autoSheet,account.autoDrive)
+      else if(account&&!account.active) notice('Bilan local enregistré. Reconnecte Google pour l’envoyer.')
     },true,finish?'':del(record?.id))
   if(finish){
     const pick=$('#pickResult')
@@ -632,6 +654,196 @@ function editLog(id,planId,finish=null) {
     if(pick) $('[name=v2]',modal).value=pick.title
   }
 }
+const validConfig=(client,picker)=>/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(client)&&/^AIza[\w-]{35}$/.test(picker)
+const googleLabel=()=>googleSession?.active?'Gérer Google':'Connecter Google'
+const autoLabel=()=>[googleSession.autoSheet?'Envoi au coach':'',googleSession.autoDrive?'Copie chiffrée sur Drive':''].filter(Boolean).join(' · ')
+function googleStatus(){
+  if(googleMessage) return googleMessage
+  if(!googleSession?.active) return 'Les bilans restent sur cet appareil jusqu’à leur envoi.'
+  if(googleSession.access==='read') return 'Lecture seule. Le rôle Éditeur est nécessaire pour envoyer un bilan.'
+  return autoLabel()?'À chaque bilan enregistré · '+autoLabel():'Compte connecté. Envoi manuel uniquement.'
+}
+function logState(id) {
+  const receipt=sentLogs.get(id)
+  return receipt?.rev===session.changes[id]?.rev?receipt.label:'Sur cet appareil'
+}
+function refreshStatus(){
+  if(!session) return
+  const area=$('#gStatus')
+  if(area) area.textContent=googleStatus()
+  for(const item of $$('[data-sent]')) item.textContent=logState(item.dataset.sent)
+  const info=$('#googleInfo')
+  if(info) info.textContent=googleStatus()
+  for(const b of $$('button[data-a=google]')) b.lastChild.textContent=googleLabel()
+}
+function disconnectGoogle(){
+  clearTimeout(expiryTimer)
+  googleSession?.close()
+  googleSession=null
+  googleMessage=''
+  sentLogs.clear()
+  refreshStatus()
+}
+function setupGoogle() {
+  const config=source.google
+  dialog('Configurer Google',`<p>Configuration du site à faire une seule fois. Utilise uniquement les identifiants publics du projet Tempo. Ne saisis jamais ton mot de passe ou un secret client.</p>
+    <details class="setup"><summary>Configuration dans Google Cloud</summary>
+      <ol><li>Dans un projet dédié, active Google Drive API, Google Sheets API et Google Picker API.</li>
+      <li>Dans Google Auth Platform, déclare l’application et les comptes de test autorisés. Ajoute l’accès <code>drive.file</code>.</li>
+      <li>Crée un client OAuth pour application Web. Origine JavaScript autorisée <code>${esc(location.origin)}</code>.</li>
+      <li>Crée une clé de navigateur limitée à Google Picker API et au site <code>${esc(location.origin)}/*</code>.</li></ol>
+      <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Ouvrir Google Cloud ↗</a>
+    </details>
+    <div class="stack">${field('client','Identifiant client OAuth Web',config.client,'text','required autocapitalize="off" spellcheck="false"')}
+    ${field('picker','Clé navigateur de Google Picker',config.picker,'text','required autocapitalize="off" spellcheck="false"')}</div>
+    <p>Ces paramètres sont enregistrés chiffrés sur cet appareil.</p>`,async form=>{
+    const client=val(form,'client'),picker=val(form,'picker')
+    if(!validConfig(client,picker)) return $('#issue').textContent='Vérifie l’identifiant Web et la clé de navigateur Google Picker.'
+    const ref=session
+    const saved=await seal(ref.key,{client,picker})
+    if(ref!==session) return
+    localStorage.setItem(ref.store+'.google',saved)
+    Object.assign(config,{client,picker})
+    googlePanel()
+  })
+}
+function googlePanel(){
+  const g=googleSession,config=source.google
+  if(!config?.file) return dialog('Google','<p>Recharge la page pour obtenir la configuration du classeur.</p>')
+  const link=`<a class="sheetLink" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(config.file)}/edit" rel="noopener noreferrer" target="_blank">Ouvrir le classeur du coach ↗</a>`
+  const info=`<p id="googleInfo" role="status">${esc(googleStatus())}</p>`
+  const privacy=`<p>Ton code Tempo reste nécessaire. Google te donne accès au classeur que tu choisis et aux fichiers créés par Tempo. La connexion prend fin au verrouillage ou à l’expiration de l’accès.</p>`
+  if(!g?.active){
+    const ready=validConfig(config.client,config.picker)
+    return dialog('Connexion Google',`${info}
+      ${ready?btn('authorize','Continuer avec Google','arrow','primary'):
+        `<div class="gNote"><h3>Activation nécessaire</h3><p>La connexion du site attend ses identifiants Google Cloud.</p>${btn('setupgoogle','Configurer Google','settings')}</div>`}
+      <h3>Suivi partagé</h3><p>Envoie les 12 champs de tes bilans au coach dans « ${esc(source.tabs[3])} ». Utilise un compte avec le rôle Éditeur.</p>${link}
+      <h3>Sauvegarde personnelle</h3><p>Conserve une copie chiffrée du carnet sur ton Drive et retrouve-la sur un autre appareil. Cette copie reste séparée du fichier du coach.</p>
+      ${privacy}${ready&&localStorage.getItem(session.store+'.google')?btn('setupgoogle','Revoir la configuration','settings','plain'):''}`)
+  }
+  dialog('Compte Google',`${info}
+    <h3>Suivi partagé</h3>
+    <p>${g.access==='edit'?'Classeur vérifié · Écriture autorisée.':'Sélectionne le fichier partagé pour vérifier tes droits.'} Une fois activé, chaque bilan enregistré pendant cette connexion envoie ses 12 champs, y compris le ressenti et le détail des séries, aux personnes ayant accès au classeur.</p>
+    <div class="stack">${g.access==='edit'?btn('enableSheets',g.autoSheet?'Arrêter l’envoi automatique':'Activer l’envoi des bilans','transfer',g.autoSheet?'secondary':'primary'):btn('pickfile','Associer le classeur du coach','file','primary')}${link}</div>
+    <h3>Sauvegarde personnelle</h3><p>Chaque sauvegarde crée un fichier .tempo chiffré sur ton Drive. Il contient les modifications du carnet, y compris les saisies en cours au moment de la copie.</p>
+    <div class="stack">${btn('backup','Sauvegarder maintenant','lock')}
+    ${btn('enableDrive',g.autoDrive?'Arrêter les copies automatiques':'Sauvegarder après chaque bilan','check')}
+    ${btn('restore','Retrouver une sauvegarde','down')}</div>
+    <div class="gBottom">${btn('disconnect','Déconnecter Google','','plain')}<span>Accès temporaire</span></div>`)
+  refreshStatus()
+}
+function openGoogleFrame(pick){
+  const config=source.google
+  if(!validConfig(config.client,config.picker)||pick&&!googleSession?.active) return googlePanel()
+  dialog(pick?'Classeur du coach':'Connexion Google',
+    `<p>${pick?'Choisis le fichier partagé. Tempo vérifiera ton accès avant tout envoi.':'Sélectionne ton compte dans la fenêtre Google. Tu choisiras ensuite les envois à activer.'}</p>
+    <iframe title="Autorisation Google" class="googleFrame${pick?' chooseFile':''}" src="google.html"></iframe>`,null,pick)
+  const frame=$('iframe',modal)
+  googleFrame=frame
+  frame.onload=()=>{
+    if(googleFrame!==frame) return
+    frame.contentWindow.postMessage(pick?{...config,token:googleSession.token}:{client:config.client},location.origin)
+  }
+}
+window.addEventListener('message',async event=>{
+  if(!session||!googleFrame||event.source!==googleFrame.contentWindow||event.origin!==location.origin) return
+  const message=event.data
+  const picking=googleFrame.classList.contains('chooseFile')
+  googleFrame=null
+  if(message?.error) {googleMessage=String(message.error);return googlePanel()}
+  if(picking&&googleSession?.active&&message?.selected===source.google.file) {
+    const g=googleSession
+    googleMessage='Vérification des droits…'
+    googlePanel()
+    try {
+      await g.checkAccess()
+      await g.readSheet(source)
+      if(g===googleSession) googleMessage='Classeur vérifié. Tu peux activer l’envoi ou envoyer un bilan depuis Suivi.'
+    } catch(err) {
+      if(g===googleSession) {if(g.access==='edit') g.access='';googleMessage=err.message}
+    }
+    if(g===googleSession) {
+      if($('#googleInfo')) googlePanel()
+      refreshStatus()
+    }
+    return
+  }
+  if(!picking&&typeof message?.token==='string'&&message.token&&Number.isFinite(message.lifetime)&&message.lifetime>30) {
+    disconnectGoogle()
+    const lifetime=Math.min(3600,message.lifetime)
+    googleSession=new GoogleSession(source.google,message.token,lifetime)
+    expiryTimer=setTimeout(()=>{
+      if(!session) return
+      disconnectGoogle()
+      googleMessage='Accès Google expiré. Reconnecte-toi pour reprendre les envois.'
+      if($('#googleInfo')||googleFrame) googlePanel()
+      refreshStatus()
+    },1000*(lifetime-30))
+  } else googleMessage='Connexion non confirmée. Réessaie.'
+  googlePanel()
+})
+function toggleSheets(){
+  const g=googleSession
+  if(!g?.active||g.access!=='edit') return googlePanel()
+  g.autoSheet=!g.autoSheet
+  googleMessage=''
+  googlePanel()
+}
+async function syncToGoogle(id,sheet,drive){
+  const g=googleSession,ref=session
+  if(!g?.active) return googlePanel()
+  const snapshot=ref.snapshot
+  const entry=ref.changes[id]
+  if(sheet&&entry?.value?.kind!=='log') return
+  const mark=label=>{if(sheet) sentLogs.set(id,{rev:entry.rev,label})}
+  const backup=$('[data-a=backup]',modal)
+  if(backup) backup.disabled=true
+  googleMessage='Envoi en cours…'
+  mark(googleMessage)
+  refreshStatus()
+  await g.enqueue(async()=>{
+    if(g!==googleSession) return
+    const results=[]
+    if(sheet){
+      try{
+        const value={...entry.value,syncId:entry.value.syncId||id}
+        const line=await g.sendLog(ref.source,{...entry,value})
+        if(g!==googleSession) return
+        const msg='Google Sheets · Ligne '+line+' vérifiée'
+        mark(msg)
+        results.push(msg)
+      }catch(err){
+        if(g!==googleSession) return
+        mark('Envoi non confirmé')
+        results.push(err.message)
+      }
+    }
+    if(drive&&g===googleSession){
+      try{
+        await g.backup(ref.store,snapshot||await seal(ref.key,{}))
+        results.push('Copie Drive vérifiée')
+      }catch(err){results.push(err.message)}
+    }
+    if(g!==googleSession) return
+    googleMessage=results.join(' · ')
+    if(backup) backup.disabled=false
+    refreshStatus()
+    notice(googleMessage)
+  })
+}
+async function restoreDrive(){
+  const g=googleSession
+  if(!g?.active) return googlePanel()
+  const element=$('#googleInfo')
+  element.textContent='Recherche des sauvegardes…'
+  try{
+    const files=await g.copies(session.store)
+    if(g!==googleSession||!element.isConnected) return
+    dialog('Sauvegardes sur Drive',`<p>${files.length?'Choisis une copie récente pour vérifier les changements avant de les importer.':'Aucune copie Tempo trouvée sur ce compte.'}</p>
+      <div class="stack">${files.map(f=>btn('openCopy',new Date(f.createdTime).toLocaleString('fr-FR'),'down','secondary',f.id)).join('')}${btn('google','Retour','back','plain')}</div>`)
+  }catch(err){if(element.isConnected) element.textContent=err.message}
+}
 function exportPanel() {
   dialog('Télécharger en Excel',`<p>Les six onglets sont réunis dans un seul classeur Excel.</p>
     <div class="stack">${btn('xlsx','Télécharger le carnet à jour (.xlsx)','down','primary')}
@@ -639,7 +851,8 @@ function exportPanel() {
     <aside class="hint">${icon('lock')}<p>Ces fichiers Excel contiennent les informations privées en clair. Garde-les dans un endroit sûr.</p></aside>`)
 }
 function exchange() {
-  dialog('Échanges',`<p>Les modifications sont conservées dans ce navigateur. Elles ne se synchronisent pas automatiquement.</p>
+  dialog('Échanges',`<p>${esc(googleStatus())}</p>
+    ${btn('google',googleLabel(),'transfer')}
     <h3>Envoyer mes modifications</h3><p>Télécharge la sauvegarde chiffrée et envoie-la en privé. Le destinataire l’ouvre avec son propre code.</p>
     ${btn('send','Exporter un fichier .tempo','down','primary')}
     <h3>Recevoir une mise à jour</h3><p>Choisis le fichier .tempo reçu pour vérifier les changements avant de les intégrer.</p>
@@ -651,9 +864,12 @@ $('#file').onchange=async e=>{
   const file=e.target.files[0]
   e.target.value=''
   if(!file||!session) return
+  await reviewImport(file.text())
+}
+async function reviewImport(body){
   const token=epoch
   try {
-    const incoming=await readChanges(session.key,await file.text())
+    const incoming=await readChanges(session.key,await body)
     if(epoch!==token) return
     const here=session.changes
     const {additions,conflicts}=compare(here,incoming)
@@ -727,6 +943,25 @@ document.addEventListener('click',async e=>{
     case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>La session se verrouille après 30 minutes d’inactivité. La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
     case 'export':return exportPanel()
     case 'exchange':return exchange()
+    case 'google':return googlePanel()
+    case 'setupgoogle':return setupGoogle()
+    case 'authorize':return openGoogleFrame(false)
+    case 'pickfile':return openGoogleFrame(true)
+    case 'enableSheets':return toggleSheets()
+    case 'enableDrive':{
+      if(!googleSession?.active) return googlePanel()
+      googleSession.autoDrive=!googleSession.autoDrive
+      googleMessage=''
+      return googlePanel()
+    }
+    case 'disconnect':disconnectGoogle();return googlePanel()
+    case 'backup':return syncToGoogle('',false,true)
+    case 'restore':return restoreDrive()
+    case 'openCopy':return reviewImport(googleSession.download(id))
+    case 'sendlog':{
+      if(!googleSession?.active||googleSession.access!=='edit') return googlePanel()
+      return syncToGoogle(id,true,false)
+    }
     case 'receive':return $('#file').click()
     case 'send':{
       const token=epoch

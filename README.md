@@ -2,7 +2,7 @@
 
 Carnet d’entraînement en français pour navigateur, avec export Excel et échanges de sauvegardes chiffrées.
 
-La page d’accueil est publique. Le contenu du carnet est chiffré avant publication. Le navigateur déchiffre les données avec Web Crypto et enregistre localement les modifications chiffrées. Il n'y a pas de serveur de comptes ni de synchronisation automatique. Un fichier d’accès permet à son détenteur de lire le carnet, y compris les versions chiffrées déjà récupérées.
+La page d’accueil est publique. Le contenu du carnet est chiffré avant publication. Le navigateur déchiffre les données avec Web Crypto et enregistre localement les modifications chiffrées. Un fichier d’accès permet à son détenteur de lire le carnet, y compris les versions chiffrées déjà récupérées.
 
 ## Utilisation
 
@@ -14,6 +14,15 @@ La page d’accueil est publique. Le contenu du carnet est chiffré avant public
 - Exporter une sauvegarde avant d’effacer le stockage du navigateur. Le cadenas verrouille le carnet.
 
 Ne jamais déposer ici de code privé, de fichier d’accès, de classeur ou de données lisibles.
+
+## Connexion Google facultative
+
+Dans **Suivi → Connecter Google**, l’autorisation temporaire utilise Google Identity Services et la portée `drive.file`. Le code Tempo reste nécessaire. La mise en service nécessite un client OAuth Web, Google Drive API, Google Sheets API, Google Picker API et une clé de navigateur limitée à Picker et à l’origine du site. Aucun secret client ne doit être saisi. Le bouton de configuration est disponible si le carnet ne contient pas encore ces paramètres.
+
+- **Sauvegarde personnelle** enregistre dans Drive une nouvelle copie chiffrée des modifications à la demande ou à chaque bilan enregistré pendant la connexion. Le fichier se restaure après vérification des changements. Les vingt dernières copies sont proposées. Les autres restent accessibles depuis Drive. Garder son code séparément.
+- **Suivi partagé** nécessite de choisir le classeur prévu et d’avoir le droit de le modifier. Les douze cellules du bilan sont lisibles par les personnes autorisées à consulter ce classeur. Les brouillons et les autres onglets restent hors de cet envoi. Un bilan peut être transmis manuellement ou lors de son enregistrement si cette option est activée. Une suppression locale ne supprime aucune ligne distante.
+- Tempo contrôle les en-têtes et la version de la ligne, puis relit le résultat. Des métadonnées Google Sheets identifient la ligne sans nouvelle colonne. Éviter les modifications simultanées d’une même ligne pendant un envoi. Après un incident, vérifier l’état dans **Suivi** avant de réessayer.
+- Le verrouillage arrête les transferts de la session et efface le jeton en mémoire. Un envoi déjà reçu par Google peut aboutir. Pour retirer l’autorisation au projet, utiliser la gestion des applications du compte Google. Les saisies locales ne sont pas envoyées en arrière-plan après fermeture du site.
 
 ## Ressources
 
