@@ -304,3 +304,75 @@ dialog #toast{bottom:20%;width:min(380px,85vw)}
   .hero{padding:19px}
   .hero .meta{font-size:.79rem}
 }
+.kickoff,.resume{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 24px;margin-bottom:18px;background:linear-gradient(112deg,#252b1c,#191c16);border-color:#3e4930}
+.kickoff p{font-size:.92rem;margin-top:5px}
+.kickoff button,.resume button{flex-shrink:0}
+.resume>div,.chrono{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.resume svg,.chrono{color:var(--lime)}
+.resume span{color:#c1c7bb;font-size:.88rem}
+.training{max-width:825px;margin-inline:auto}
+.training .heading{margin-bottom:20px}
+.chrono{font-size:1.55rem;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.training .workbar{position:sticky;z-index:2;top:8px;box-shadow:0 12px 24px #10111099;margin-bottom:20px;padding:20px 24px;border-color:#404638}
+.workbar small{font-size:.8rem;color:var(--mute);text-align:right}
+.workbar progress{display:block;width:100%;height:6px;border:0;border-radius:20px;overflow:hidden;background:var(--line);margin:12px 0 16px;accent-color:var(--lime)}
+.workbar progress::-webkit-progress-bar{background:var(--line)}
+.workbar progress::-webkit-progress-value{background:var(--lime)}
+.workbar progress::-moz-progress-bar{background:var(--lime)}
+.workbar .primary{margin-left:auto}
+.workHelp,.coachNote{font-size:.91rem;margin:14px 0}
+.coachNote{color:#e4e6dc;border-left:2px solid #77814f;padding:0 14px}
+.trackMove{margin-top:13px;scroll-margin-top:185px}
+.moveHeading{display:flex;align-items:center;gap:14px;padding:10px 20px 10px 12px}
+.expand{display:flex;justify-content:space-between;flex:1;min-width:0;text-align:left;padding-block:10px}
+.expand strong{font-size:1.06rem;font-weight:640;overflow-wrap:anywhere}
+.expand small{display:block;color:var(--mute);font-size:.86rem;font-weight:450;margin-top:3px}
+.expand .flag{color:#fac385}
+.expand svg{color:var(--mute)}
+.expand[aria-expanded=true] svg{transform:rotate(90deg)}
+.tick{display:grid;place-items:center;position:relative;width:44px;height:44px;flex-shrink:0;align-content:center;cursor:pointer}
+.tick input{position:absolute;inset:0;cursor:pointer;opacity:0}
+.tick span{border:1.5px solid #767a74;border-radius:8px;width:27px;height:27px;display:grid;place-items:center;color:transparent}
+.tick input:checked+span{background:var(--lime);border-color:var(--lime);color:var(--bg)}
+.tick input:focus-visible+span{outline:2px solid var(--lime);outline-offset:3px}
+.trackMove:has(input:checked){border-color:#475036;background:#1d2119}
+.sets{border-top:1px solid var(--line);padding:16px 24px}
+.sets .sub{font-size:.88rem;color:#c5cabf}
+.setRow{display:grid;grid-template-columns:36px 1fr 1fr;align-items:end;gap:12px;margin:12px 0}
+.setRow b{font-size:.9rem;font-weight:550;align-self:end;color:var(--lime);padding-bottom:13px}
+.setRow label{font-size:.8rem;color:var(--mute)}
+.setRow input{font-size:16px;scroll-margin:185px 0 100px;color:var(--ink);font-variant-numeric:tabular-nums}
+.setRow input[aria-invalid=true]{border-color:#f8a77c}
+.sets .plain{font-size:.85rem;color:#c5cabf}
+.endRun{display:flex;justify-content:center;margin-top:25px}
+.review{padding:14px;background:#232622;border-radius:10px}
+.review p{font-size:.9rem}
+.log .stats div:has(dd br){grid-column:1/-1;line-height:1.75}
+.review p,.log dd{overflow-wrap:anywhere}
+dialog .body #pickResult{white-space:nowrap;text-overflow:ellipsis}
+@media(max-width:740px){
+  .kickoff,.resume{padding:16px;gap:13px}
+  .kickoff{align-items:stretch;flex-direction:column}
+  .resume>div{display:block;min-width:0;overflow-wrap:anywhere}
+  .resume svg{display:none}
+  .resume span{display:block}
+  .resume .secondary{padding:0 10px;min-height:40px}
+  .chrono{font-size:1.2rem;gap:6px}
+  .training .heading{margin-bottom:16px}
+  .training .workbar{padding:14px 16px;margin-bottom:16px}
+  .workbar small{max-width:46%;font-size:.71rem}
+  .workbar strong{font-size:.85rem}
+  .workbar .sub{font-size:.8rem}
+  .workbar .sub svg{display:none}
+  .workbar .primary{font-size:.84rem;padding:0 12px;min-height:42px;gap:5px;flex-shrink:0}
+  .workbar progress{margin:10px 0 13px}
+  .moveHeading{padding:5px 13px 5px 6px;gap:7px}
+  .expand{gap:4px}
+  .expand strong{font-size:.98rem}
+  .expand small{font-size:.78rem}
+  .sets{padding:13px 16px}
+  .setRow{grid-template-columns:22px 1fr 1fr;gap:8px}
+  .setRow input{padding:11px 10px}
+  .sets .plain{font-size:.79rem;gap:4px}
+}
+@media(max-height:550px){.training .workbar{position:static}}

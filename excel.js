@@ -133,8 +133,11 @@ export function buildExcel(source,{profile,refs,plans,logs,library}) {
     if(ref.startsWith('K')) rule.setAttribute('sqref','M5:M204')
   }
   fillSheet(program,plans.map(planRow),j=>j===1?16:17,[9,14,13,12,17,28,10,13,13,18,11,13,12,33],4,200)
+  // Keep the coach's single row per session readable when it contains a set-by-set report.
+  const detailed=logs.some(({fields})=>fields[11]?.includes('\n'))
+  if(detailed) journal.querySelector('col[min="12"][max="12"]').setAttribute('width','80')
   fillSheet(journal,logs.map(({fields})=>fields.map((v,i)=>i===0?serial(v):[3,4,5,7,8,9].includes(i)?numeric(v):v)),
-    j=>j===0?16:17,[14,13,16,12,12,12,23,15,12,10,14,34],0,200)
+    j=>j===0?16:17,[14,13,16,12,12,12,23,15,12,10,14,detailed?70:34],0,200)
   fillSheet(moves,library.map(e=>e.fields),()=>17,[15,24,22,18,15,42,30,27],8,100)
   const length=Math.max(...refs.map(values=>values.length))
   fillSheet(settings,Array.from({length},(_,i)=>refs.map(values=>values[i]||'')),(_,i)=>18+i%2,[18,26,22,23,24],10)

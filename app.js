@@ -39,7 +39,7 @@ const clean=s=>String(s||'').trim().normalize('NFD').replace(/\p{Diacritic}/gu,'
 const join=(...items)=>items.filter(Boolean).map(esc).join(' · ')
 const btn=(a,label,symbol='',cl='secondary',id='')=>`<button type="button" class="${cl}" data-a="${a}" data-id="${esc(id)}">${symbol?icon(symbol):''}${esc(label)}</button>`
 const tool=(a,label,symbol,id='')=>`<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" data-a="${a}" data-id="${esc(id)}">${icon(symbol)}</button>`
-const nav=(page,label)=>`<button type="button" class="navlink" data-a="page" data-id="${page}" ${view===page||view==='session'&&page==='plan'?'aria-current="page"':''}>${icon(page)}${label}</button>`
+const nav=(page,label)=>`<button type="button" class="navlink" data-a="page" data-id="${page}" ${view===page||['session','training'].includes(view)&&page==='plan'?'aria-current="page"':''}>${icon(page)}${label}</button>`
 let session,source,db,view='home',current='',returnPage='home',toastTimer,expire=0,epoch=0
 let onSubmit=null
 function notice(msg) {
@@ -54,13 +54,16 @@ function model(changes) {
   const records={...source.base}
   for(const [id,entry] of Object.entries(changes)) records[id]=entry.value
   const byKind=kind=>Object.entries(records).filter(([,v])=>v?.kind===kind).map(([id,v])=>({...v,id}))
-  return {profile:records.profile.fields,refs:records.refs.lists,plans:byKind('plan'),library:byKind('exercise'),logs:byKind('log')}
+  const training=byKind('training')
+  const logs=byKind('log').concat(training.flatMap(run=>run.previous?[run.previous]:[]))
+  return {profile:records.profile.fields,refs:records.refs.lists,plans:byKind('plan'),library:byKind('exercise'),logs,training}
 }
 const sortDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')
 const schedule=()=>db.plans.filter(p=>p.title).sort(sortDate)
 const orderedLogs=()=>[...db.logs].sort((a,b)=>b.fields[0].localeCompare(a.fields[0]))
 const linked=id=>orderedLogs().find(l=>l.planId===id)
-const state=p=>linked(p.id)?.fields[1]||'Planifiée'
+const running=id=>db.training.find(t=>t.planId===id)
+const state=p=>running(p.id)?'En cours':linked(p.id)?.fields[1]||'Planifiée'
 const label=p=>`<span class="state ${state(p)==='Réalisée'?'done':''}">${esc(state(p))}</span>`
 function closeModal(){
   document.body.append($('#toast'))
@@ -71,6 +74,8 @@ function closeModal(){
 }
 function lock(){
   epoch++
+  activeSave=null
+  clearInterval(clockTimer)
   closeModal()
   session=source=db=null
   current=''
@@ -152,16 +157,18 @@ function go(next,id='',stay=false) {
   if(!stay) window.scrollTo(0,0)
 }
 function render(){
-  const pages={home,plan,logs,profile,library,session:detail,settings}
+  clearInterval(clockTimer)
+  const pages={home,plan,logs,profile,library,session:detail,settings,training:trainingView}
   app.innerHTML=`<header><div class="head inner">
     <button class="brand" data-a="page" data-id="home" aria-label="Tempo, accueil"><img src="assets/tempo.svg" alt="">TEMPO</button>
     <nav>${nav('home','Accueil')}${nav('plan','Programme')}${nav('logs','Suivi')}${nav('library','Exercices')}${nav('profile','Profil')}</nav>
     <div class="headtools">${btn('export','Excel','down','secondary small')}${tool('exchange','Échanges','transfer')}${tool('page','Paramètres','settings','settings')}${tool('lock','Verrouiller le carnet','lock')}</div>
     </div></header>
-    <main class="inner content">${pages[view]()}</main>
+    <main class="inner content">${view==='training'?'':resumeBar()}${pages[view]()}</main>
     <footer class="inner"><span>${icon('shield')}${session.role==='coach'?'Coach':'Athlète'} · Données chiffrées sur cet appareil</span>
       <div>${btn('exchange','Échanges','transfer','plain')}${btn('help','Mode d’emploi','help','plain')}</div>
     </footer>`
+  if(view==='training'&&$('#elapsed')) clockTimer=setInterval(showElapsed,1000)
 }
 const heading=(title,actions='',kicker='')=>`<div class="heading"><div>${kicker?`<div class="eyebrow">${esc(kicker)}</div>`:''}<h1>${esc(title)}</h1></div><div class="actions">${actions}</div></div>`
 const empty=(title,text,action='')=>`<div class="empty panel">${icon('plan')}<h3>${title}</h3><p>${text}</p>${action}</div>`
@@ -176,7 +183,7 @@ function home(){
   const planned=schedule()
   const complete=orderedLogs().filter(l=>l.fields[1]==='Réalisée')
   const remaining=planned.filter(p=>!['Réalisée','Annulée'].includes(state(p)))
-  const next=remaining.find(p=>p.date>=today())||remaining[0]||planned[0]
+  const next=remaining.find(p=>!running(p.id)&&p.date>=today())||remaining.find(p=>!running(p.id))||planned[0]
   const week=next?.week
   const rate=planned.length?Math.round(100*complete.length/planned.length):0
   const user=db.profile.B4.trim().split(/\s+/)[0]
@@ -185,7 +192,7 @@ function home(){
   return `${heading(title,btn('log','Saisir une séance','plus','secondary'),session.role==='coach'?'Espace coach':'Espace athlète')}
     <div class="heroGrid">
     ${next?`<section class="hero panel">
-      <div class="eyebrow"><span class="dot"></span>${remaining.length?'Prochaine séance':'Séance du programme'}</div>
+      <div class="eyebrow"><span class="dot"></span>${remaining.some(p=>!running(p.id))?'Prochaine séance':'Séance du programme'}</div>
       <h2 class="display">${esc(next.title)}</h2>
       <div class="meta"><span>${icon('date')}${esc(date(next.date))}</span><span>${icon('plan')}${next.moves.length} exercices</span></div>
       <button class="primary" data-a="open" data-id="${next.id}">Voir la séance ${icon('arrow')}</button>
@@ -220,7 +227,8 @@ function detail(){
       ${['sets','reps','load','tempo'].map((k,j)=>`<td data-label="${esc(source.planLabels[6+j])}">${spaced(m[k])||'—'}</td>`).join('')}</tr>`
   })
   return `${btn('page',returnPage==='home'?'Accueil':'Programme','back','plain back',returnPage)}
-    ${heading(p.title,tool('editplan','Modifier la séance','edit',p.id)+btn('log',log?'Modifier le suivi':'Saisir le suivi','logs','primary',p.id),'Semaine '+p.week+'  /  '+date(p.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}
+    ${heading(p.title,tool('editplan','Modifier la séance','edit',p.id)+btn('log',log?'Modifier le suivi':'Saisir le suivi','logs','secondary',p.id),'Semaine '+p.week+'  /  '+date(p.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}
+    ${state(p)==='Réalisée'||running(p.id)?'':`<section class="panel kickoff"><div><h3>Suivi en direct</h3><p>Note tes séries au fil de la séance. La durée sera calculée automatiquement.</p></div>${btn('start','Démarrer la séance','timer','primary',p.id)}</section>`}
     <section class="panel padded recap"><div class="meta">${label(p)}<span>${icon('plan')}${esc(p.block)} · ${p.moves.length} exercices</span><span>${icon('timer')}Repos ${spaced(p.rest)||'—'}</span><span>RPE ${esc(p.rpe||'—')} · RIR ${esc(p.rir||'—')}</span></div>
     ${p.note?`<p>${esc(p.note.replace(/\s+/g,' '))}</p>`:''}</section>
     <section class="panel table"><table><thead><tr><th>N°</th><th>Exercice</th><th>Séries</th><th>Répétitions</th><th>Charge</th><th>Tempo</th></tr></thead><tbody>${rows.join('')}</tbody></table></section>
@@ -230,8 +238,8 @@ function logs(){
   const entries=orderedLogs()
   const level=entries.filter(l=>l.fields[1]==='Réalisée')
   return heading('Suivi',btn('log','Saisir une séance','plus','primary'),'Journal d’entraînement')+
-    (!entries.length?empty('Aucune séance enregistrée','Après ton entraînement, note les charges, les répétitions et ton ressenti.',btn('page','Voir le programme','plan','secondary','plan')):
-    `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.reduce((total,l)=>total+Number(l.fields[3]),0)} min</span></div>`+
+    (!entries.length?empty('Aucune séance terminée','Ouvre une séance du programme pour démarrer le suivi ou saisis ta séance manuellement.',btn('page','Voir le programme','plan','secondary','plan')):
+    `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.some(l=>l.fields[3]!=='')?level.reduce((total,l)=>total+Number(l.fields[3]),0)+' min':'Durée non renseignée'}</span></div>`+
     entries.map(({id,fields:f})=>`<article class="panel padded log"><div class="row"><div><span class="eyebrow">${join(compact(f[0]),f[1])}</span><h2>${esc(f[2])}</h2></div>${tool('editlog','Modifier le suivi','edit',id)}</div>
       <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl></article>`).join(''))
 }
@@ -290,7 +298,8 @@ async function commit(changes,removed=false) {
   if(token!==epoch) return
   db=next
   closeModal()
-  if(view==='session'&&!db.plans.some(p=>p.id===current)) go('plan')
+  if(view==='training'&&!running(current)) go(removed?'plan':'logs')
+  else if(view==='session'&&!db.plans.some(p=>p.id===current)) go('plan')
   else render()
   notice(removed?'Élément supprimé sur cet appareil.':'Enregistré sur cet appareil.')
 }
@@ -347,27 +356,242 @@ function editPlan(id) {
       return update(id||crypto.randomUUID(),record)
     },true,del(id))
 }
-function editLog(id,planId) {
-  const record=id?db.logs.find(e=>e.id===id):linked(planId||'none')
+let clockTimer,activeSave=null
+const emptySet=()=>({kg:'',count:''})
+const doneCount=run=>run.moves.filter(m=>m.done).length
+const elapsed=run=>Math.max(0,Date.now()-run.startedAt)
+function clockText(run) {
+  const seconds=Math.floor(elapsed(run)/1000)
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(number).join(':')
+}
+function showElapsed() {
+  const timer=$('#elapsed')
+  if(timer && !modal.open) timer.textContent=clockText(running(current))
+}
+function resumeBar(){
+  return db.training.map(run=>`<aside class="resume panel"><div>${icon('timer')}<b>${esc(run.title)} en cours</b><span>${doneCount(run)}/${run.moves.length} exercices</span></div>${btn('resume','Reprendre','arrow','secondary',run.planId)}</aside>`).join('')
+}
+async function startTraining(id,button){
+  const existing=running(id)
+  if(existing) return go('training',id)
+  const p=db.plans.find(p=>p.id===id)
+  if(!p||state(p)==='Réalisée'||button.disabled) return
+  const previous=linked(id)
+  const run={kind:'training',planId:id,startedAt:Date.now(),date:today(),title:p.title,rest:p.rest,note:p.note,previous,
+    moves:p.moves.map(m=>({...m,done:false,timed:/\d\s*(s|sec|secondes?)\b/i.test(m.reps),
+      results:Array.from({length:/^\d+$/.test(m.sets)&&+m.sets<=50?Math.max(1,+m.sets):1},emptySet)}))}
+  button.disabled=true
+  const token=epoch
+  try {
+    await update(previous?.id||'log-'+id,run)
+    if(token===epoch) {
+      $('#toast').hidden=true
+      go('training',id)
+    }
+  } catch {
+    button.disabled=false
+    if(token===epoch) notice('Démarrage impossible. Vérifie le stockage de cet appareil.')
+  }
+}
+function setRow(move,set,index){
+  const unit=move.timed?'Secondes':'Répétitions'
+  const input=(key,title,value,mode)=>`<label>${title}<input type="text" inputmode="${mode}" data-part="${key}" value="${esc(value)}" placeholder="—" maxlength="12" autocomplete="off" aria-label="${esc(move.name)} · Série ${index+1} · ${title}"></label>`
+  return `<div class="setRow" data-set="${index}"><b>${number(index+1)}</b>${input('kg','Charge (kg)',set.kg,'decimal')}${input('count',unit,set.count,'numeric')}</div>`
+}
+function exerciseCard(m,i,open){
+  const flag=/kg\s*\d/i.test(m.load)||/kg/i.test(m.reps)
+  return `<article class="trackMove panel" data-index="${i}">
+    <div class="moveHeading">
+      <label class="tick"><input type="checkbox" data-part="done" ${m.done?'checked':''} aria-label="${esc(m.name)} terminé"><span>${icon('check')}</span></label>
+      <button type="button" class="expand" data-a="expand" aria-expanded="${open}" aria-controls="sets-${i}">
+        <span><strong>${esc(m.name)}</strong><small>Prévu · ${spaced(m.sets)} × ${spaced(m.reps)}${m.load?' · '+spaced(m.load):''}</small>${flag?'<small class="flag">À confirmer avec le coach</small>':''}</span>${icon('next')}
+      </button>
+    </div>
+    <div class="sets" id="sets-${i}" ${open?'':'hidden'}>
+      <div class="sub">${join(m.tempo?'Tempo '+m.tempo:'',m.timed?'Durée en secondes':'')}</div>
+      <div class="setRows">${m.results.map((set,index)=>setRow(m,set,index)).join('')}</div>
+      <div class="row">${btn('addset','Ajouter une série','plus','plain')}${btn('unit',m.timed?'En répétitions':'En secondes','','plain')}</div>
+    </div></article>`
+}
+function trainingView(){
+  const run=running(current)
+  if(!run) return logs()
+  const index=run.moves.findIndex(m=>!m.done)
+  return `<div class="training">
+    ${heading(run.title,`<div class="chrono">${icon('timer')}<time id="elapsed">${clockText(run)}</time></div>`,'Séance en cours')}
+    <div class="workbar panel">
+      <div class="row"><strong id="counter">${doneCount(run)} / ${run.moves.length} exercices</strong><small id="autosave" role="status">Enregistré sur cet appareil</small></div>
+      <progress id="workProgress" value="${doneCount(run)}" max="${run.moves.length}"></progress>
+      <div class="row">${run.rest?`<span class="sub">${icon('timer')} Repos ${spaced(run.rest)}</span>`:''}${btn('finish','Terminer la séance','check','primary',run.planId)}</div>
+    </div>
+    <p class="workHelp">Saisis tes résultats réels, puis coche chaque exercice terminé. Laisse la charge vide pour le poids du corps.</p>
+    ${run.note?`<p class="coachNote">${esc(run.note.replace(/\s+/g,' '))}</p>`:''}
+    ${run.moves.map((m,i)=>exerciseCard(m,i,i===index)).join('')}
+    <div class="endRun">${btn('discard','Abandonner la saisie','trash','plain',run.planId)}</div>
+  </div>`
+}
+function toggleSets(card,open){
+  $('.sets',card).hidden=!open
+  $('.expand',card).setAttribute('aria-expanded',String(open))
+}
+function showSaveStatus(text){
+  const status=$('#autosave')
+  if(status) status.textContent=text
+}
+// Coalesce rapid typing, save only encrypted snapshots and keep focus on the active input.
+function saveTraining(run){
+  showSaveStatus('Enregistrement…')
+  if(activeSave) {
+    activeSave.dirty=true
+    return
+  }
+  const task={dirty:true}
+  activeSave=task
+  const ref=session,token=epoch
+  task.promise=(async()=>{
+    try {
+      while(task.dirty && token===epoch){
+        task.dirty=false
+        const {id,...value}=structuredClone(run)
+        await save(ref,{...ref.changes,[id]:revision(value,ref.changes[id])},()=>token===epoch)
+      }
+      if(token===epoch) showSaveStatus('Enregistré sur cet appareil')
+    } catch {
+      if(token===epoch) showSaveStatus('Échec de sauvegarde. Réessaie avant de quitter.')
+    } finally {
+      if(activeSave===task) activeSave=null
+    }
+  })()
+}
+function liveInput(input){
+  const card=input.closest('.trackMove')
+  const run=running(current)
+  const move=run.moves[+card.dataset.index]
+  if(input.dataset.part==='done'){
+    move.done=input.checked
+    $('#counter').textContent=doneCount(run)+' / '+run.moves.length+' exercices'
+    $('#workProgress').value=doneCount(run)
+    toggleSets(card,!move.done)
+    if(move.done) {
+      const next=$$('.trackMove').find((c,i)=>!run.moves[i].done)
+      if(next) toggleSets(next,true)
+    }
+  }else{
+    const set=move.results[+input.closest('.setRow').dataset.set]
+    set[input.dataset.part]=input.value.trim()
+    input.removeAttribute('aria-invalid')
+  }
+  saveTraining(run)
+}
+function moveAction(button,action){
+  const card=button.closest('.trackMove')
+  const run=running(current)
+  const move=run.moves[+card.dataset.index]
+  if(action==='expand') return toggleSets(card,$('.sets',card).hidden)
+  if(action==='unit'){
+    if(move.results.some(s=>s.count)&&!confirm('Changer l’unité de toutes les séries de cet exercice en conservant les nombres saisis ?')) return
+    move.timed=!move.timed
+    card.outerHTML=exerciseCard(move,+card.dataset.index,true)
+  }else{
+    const set=emptySet()
+    move.results.push(set)
+    $('.setRows',card).insertAdjacentHTML('beforeend',setRow(move,set,move.results.length-1))
+    $('.setRow:last-child input',card).focus()
+  }
+  saveTraining(run)
+}
+function reviewRun(run){
+  const lines=[],choices=[]
+  for(const [i,m] of run.moves.entries()){
+    const results=[]
+    for(const [j,set] of m.results.entries()){
+      const kg=set.kg.replace(',','.')
+      const count=set.count
+      if(!kg&&!count) continue
+      const invalid=kg&&!/^\d+(?:\.\d+)?$/.test(kg)?'kg':count&&!/^\d+$/.test(count)?'count':''
+      if(invalid) {
+        const card=$(`.trackMove[data-index="${i}"]`)
+        toggleSets(card,true)
+        const input=$(`[data-set="${j}"] [data-part="${invalid}"]`,card)
+        input.setAttribute('aria-invalid','true')
+        input.focus()
+        input.scrollIntoView({block:'center'})
+        notice(invalid==='kg'?'Indique une charge en kg, par exemple 12,5.':'Indique un nombre entier ou laisse le champ vide.')
+        return null
+      }
+      const result=[kg?kg.replace('.',',')+' kg':'',count?count+(m.timed?' s':' rép.'):''].filter(Boolean).join(' × ')
+      results.push(`S${j+1} ${result}`)
+      if(!m.timed) choices.push({label:`${m.name} · Série ${j+1} · ${result}`,values:[m.name,kg,count]})
+    }
+    if(m.done||results.length) lines.push(m.name+' — '+(results.join(' / ')||'effectué'))
+  }
+  return {choices,summary:lines.join('\n')}
+}
+function finishTraining(id) {
+  const run=running(id)
+  if(!run) return
+  const review=reviewRun(run)
+  if(!review) return
+  const previous=run.previous?.fields
+  const f=source.logLabels.map((_,i)=>previous?.[i]??'')
+  const minutes=Math.round(elapsed(run)/60000)
+  f.splice(0,4,run.date,'Réalisée',run.title,minutes?String(minutes):'')
+  const preferred=review.choices.find(c=>c.values[1]&&c.values[2])||review.choices[0]
+  const suggested=!f.slice(6,9).some(Boolean)&&preferred
+  if(suggested) f.splice(6,3,...preferred.values)
+  const n=doneCount(run)
+  const info=`<p>${n} exercice${n===1?'':'s'} coché${n===1?'':'s'} sur ${run.moves.length}. Vérifie le bilan avant de l’enregistrer.</p>`
+  const select=review.choices.length?`<label class="full">Série repère pour le coach<select id="pickResult">
+    <option value="">Saisie libre</option>${review.choices.map((choice,i)=>`<option value="${i}" ${suggested===choice?'selected':''}>${esc(choice.label)}</option>`).join('')}
+    </select></label>`:''
+  const preview=review.summary?`<details class="review"><summary>Détail ajouté au commentaire Excel</summary><p>${pretty(review.summary)}</p></details>`:''
+  editLog(null,id,{run,f,info,select,preview,review})
+}
+
+function editLog(id,planId,finish=null) {
+  const record=finish?.run||(id?db.logs.find(e=>e.id===id):linked(planId||'none'))
+  const live=running(record?.planId||planId)
+  if(live&&!finish) return go('training',live.planId)
   const p=db.plans.find(p=>p.id===(record?.planId||planId))
-  const f=record?.fields||[today(),'Réalisée',p?.title||'']
+  const f=finish?.f||record?.fields||[today(),'Réalisée',p?.title||'']
   const types=['date',source.statuses,'text','number','number','number','text','number','number','number',['',...source.pain],'area']
   const attrs=['required','required','required','min="0" step="1"','min="0" max="10" step="any"','min="0" max="24" step="any"','','step="any" min="0"','step="1" min="0"','min="1" max="10" step="any"','','']
   const menu=`<label class="full">Séance du programme<select name="planId"><option value="">Hors programme</option>${schedule().map(s=>`<option value="${s.id}" ${s.id===p?.id?'selected':''}>${join(s.title,compact(s.date))}</option>`).join('')}</select></label>`
   const hints={2:db.refs[2],6:Array.from(new Set([...db.plans.flatMap(p=>p.moves.map(m=>m.name)),...db.library.map(e=>e.fields[1])]))}
-  dialog(record?'Modifier le suivi':'Saisir une séance',grid(menu+source.logLabels.map((t,i)=>field('v'+i,t,f[i],types[i],attrs[i],hints[i],i===11)).join(''))+`<p>${esc(source.tips[3])}</p>`,
+  const fields=source.logLabels.map((t,i)=>field('v'+i,t,f[i],types[i],attrs[i],hints[i],i===11))
+  const content=finish?finish.info+grid(fields.slice(0,4).join(''))+
+    '<h3>Ressenti</h3>'+grid([4,5,9,10,11].map(i=>fields[i]).join(''))+finish.preview+
+    '<h3>Exercice repère</h3><p>Vérifie la série à reporter dans Excel. Tu peux modifier les valeurs proposées.</p>'+grid(finish.select+fields.slice(6,9).join('')):
+    grid(menu+fields.join(''))
+  dialog(finish?'Bilan de la séance':record?'Modifier le suivi':'Saisir une séance',content+`<p>${esc(source.tips[3])}</p>`,
     form=>{
-      const link=val(form,'planId')
+      const link=finish?planId:val(form,'planId')
+      if(!finish&&running(link)) return $('#issue').textContent='Cette séance est en cours. Reprends-la pour enregistrer son bilan.'
       if(link&&db.logs.some(l=>l.planId===link&&l.id!==record?.id)) return $('#issue').textContent='Cette séance a déjà un suivi. Modifie-le dans le journal ou choisis « Hors programme ».'
       // Separate devices creating a result for the same session must resolve a conflict on import.
-      const logId=link?'log-'+link:record&&!record.planId?record.id:crypto.randomUUID()
+      const logId=finish?record.id:link?'log-'+link:record&&!record.planId?record.id:crypto.randomUUID()
       const value={kind:'log',planId:link,fields:source.logLabels.map((_,i)=>val(form,'v'+i))}
+      if(finish){
+        value.fields[11]=[value.fields[11],finish.review.summary].filter(Boolean).join('\n\n')
+        if(value.fields[11].length>32767) return $('#issue').textContent='Le commentaire dépasse la capacité de la cellule Excel. Raccourcis la saisie.'
+      }
       if(record&&record.id!==logId) {
         const changes=session.changes
         return commit({...changes,[record.id]:revision(null,changes[record.id]),[logId]:revision(value,changes[logId])})
       }
       return update(logId,value)
-    },true,del(record?.id))
+    },true,finish?'':del(record?.id))
+  if(finish){
+    const pick=$('#pickResult')
+    if(pick){
+      pick.onchange=()=>{
+        const values=finish.review.choices[pick.value]?.values||['','','']
+        values.forEach((v,k)=>$(`[name=v${k+6}]`,modal).value=v)
+      }
+      for(const i of [6,7,8]) $(`[name=v${i}]`,modal).oninput=()=>pick.value=''
+    }
+    return
+  }
   const planMenu=$('[name=planId]',modal)
   planMenu.onchange=e=>{
     const pick=db.plans.find(s=>s.id===e.target.value)
@@ -388,7 +612,7 @@ function exchange() {
     ${btn('receive','Importer un fichier .tempo','file')}
     <aside class="hint">${icon('shield')}<p>Exporte une sauvegarde avant de changer d’appareil ou d’effacer les données du navigateur.</p></aside>`)
 }
-const describe=record=>!record?'Suppression':({plan:join('Séance',record.title,compact(record.date)),log:join('Suivi',record.fields?.[2],record.fields?.[0]),profile:'Profil',exercise:join('Exercice',record.fields?.[1]),refs:'Paramètres'})[record.kind]
+const describe=record=>!record?'Suppression':({plan:join('Séance',record.title,compact(record.date)),training:join('En cours',record.title,compact(record.date)),log:join('Suivi',record.fields?.[2],record.fields?.[0]),profile:'Profil',exercise:join('Exercice',record.fields?.[1]),refs:'Paramètres'})[record.kind]
 $('#file').onchange=async e=>{
   const file=e.target.files[0]
   e.target.value=''
@@ -415,6 +639,7 @@ $('#file').onchange=async e=>{
   }catch{if(epoch===token) notice('Fichier invalide ou associé à un autre carnet.')}
 }
 document.addEventListener('input',e=>{
+  if(e.target.dataset.part && session&&view==='training') return liveInput(e.target)
   if(e.target.id!=='search') return
   const term=clean(e.target.value)
   $$('.fiche').forEach((el,i)=>el.hidden=!clean(db.library[i].fields.join(' ')).includes(term))
@@ -427,11 +652,25 @@ document.addEventListener('click',async e=>{
   if(a==='eye') return showKey($('#code').type==='password')
   if(a==='keyfile') return $('#keyfile').click()
   if(!session) return
+  const token=epoch
+  while(activeSave) await activeSave.promise
+  if(token!==epoch) return
   switch(a) {
     case 'lock':return lock()
     case 'close':return closeModal()
     case 'page':return go(id)
-    case 'open':return go('session',id)
+    case 'open':return go(running(id)?'training':'session',id)
+    case 'start':return startTraining(id,button)
+    case 'resume':return go('training',id)
+    case 'expand':case 'addset':case 'unit':return moveAction(button,a)
+    case 'finish':return finishTraining(id)
+    case 'discard':{
+      const run=running(id)
+      if(run&&confirm('Abandonner cette saisie et ses séries ? Le programme sera conservé.')) {
+        try{await update(run.id,run.previous||null)}catch{notice('Impossible d’abandonner la saisie.')}
+      }
+      return
+    }
     case 'editprofile':return editProfile()
     case 'refs':return editRefs()
     case 'exercise':return editExercise(id)
@@ -451,7 +690,7 @@ document.addEventListener('click',async e=>{
         try{await update(id,null)}catch{notice('Suppression impossible. Rouvre ton carnet.')}
       }
       return
-    case 'help':return dialog('Mode d’emploi',`<p>${esc(source.intro)}</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}<p>La session se verrouille après 30 minutes d’inactivité.</p>${btn('exchange','Échanges','transfer')}`)
+    case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>La session se verrouille après 30 minutes d’inactivité. La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
     case 'export':return exportPanel()
     case 'exchange':return exchange()
     case 'receive':return $('#file').click()
