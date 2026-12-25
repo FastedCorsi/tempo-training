@@ -358,6 +358,20 @@ function editPlan(id) {
 }
 let clockTimer,activeSave=null
 const emptySet=()=>({kg:'',count:''})
+// Store proposed targets separately. An empty field after an edit must stay empty.
+function prepareMove(move){
+  const timed=/\d\s*(?:s|sec|secondes?)\b/i.test(move.reps)
+  const fixedSets=/^\d+$/.test(move.sets)&&+move.sets>0&&+move.sets<=50
+  const kg=move.load.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i)?.[1]
+  const count=move.reps.trim().match(/^(\d+)\s*(?:s|sec|secondes?|rép(?:étitions?)?s?\.?)?$/i)?.[1]
+  const results=Array.from({length:fixedSets?+move.sets:1},()=>({
+    ...emptySet(),suggested:fixedSets?{kg,count}:{}
+  }))
+  return {...move,done:false,timed,results}
+}
+function setValue(set,key,includePlan){
+  return (includePlan?set.suggested?.[key]:undefined)??set[key]
+}
 const doneCount=run=>run.moves.filter(m=>m.done).length
 const elapsed=run=>Math.max(0,Date.now()-run.startedAt)
 function clockText(run) {
@@ -378,8 +392,7 @@ async function startTraining(id,button){
   if(!p||state(p)==='Réalisée'||button.disabled) return
   const previous=linked(id)
   const run={kind:'training',planId:id,startedAt:Date.now(),date:today(),title:p.title,rest:p.rest,note:p.note,previous,
-    moves:p.moves.map(m=>({...m,done:false,timed:/\d\s*(s|sec|secondes?)\b/i.test(m.reps),
-      results:Array.from({length:/^\d+$/.test(m.sets)&&+m.sets<=50?Math.max(1,+m.sets):1},emptySet)}))}
+    moves:p.moves.map(prepareMove)}
   button.disabled=true
   const token=epoch
   try {
@@ -395,8 +408,10 @@ async function startTraining(id,button){
 }
 function setRow(move,set,index){
   const unit=move.timed?'Secondes':'Répétitions'
-  const input=(key,title,value,mode)=>`<label>${title}<input type="text" inputmode="${mode}" data-part="${key}" value="${esc(value)}" placeholder="—" maxlength="12" autocomplete="off" aria-label="${esc(move.name)} · Série ${index+1} · ${title}"></label>`
-  return `<div class="setRow" data-set="${index}"><b>${number(index+1)}</b>${input('kg','Charge (kg)',set.kg,'decimal')}${input('count',unit,set.count,'numeric')}</div>`
+  const range=move.reps.trim().match(/^(\d+)\s*(?:à|[-–])\s*(\d+)\s*(s|sec|secondes?)?$/i)
+  const hint=range&&!!range[3]===move.timed?range[1]+' à '+range[2]:'—'
+  const input=(key,title,mode,placeholder)=>`<label>${title}<input type="text" inputmode="${mode}" data-part="${key}" value="${esc(setValue(set,key,true))}" placeholder="${placeholder}" maxlength="12" autocomplete="off" ${set.skipped?'disabled':''} aria-label="${esc(move.name)} · Série ${index+1} · ${title}"></label>`
+  return `<div class="setRow${set.skipped?' skipped':''}" data-set="${index}"><b>${number(index+1)}</b>${input('kg','Charge (kg)','decimal',/^pdc$/i.test(move.load)?'PDC':'—')}${input('count',unit,'numeric',hint)}${tool('skipset',(set.skipped?'Rétablir':'Ignorer')+' la série '+(index+1),set.skipped?'back':'close')}</div>`
 }
 function exerciseCard(m,i,open){
   const flag=/kg\s*\d/i.test(m.load)||/kg/i.test(m.reps)
@@ -424,7 +439,7 @@ function trainingView(){
       <progress id="workProgress" value="${doneCount(run)}" max="${run.moves.length}"></progress>
       <div class="row">${run.rest?`<span class="sub">${icon('timer')} Repos ${spaced(run.rest)}</span>`:''}${btn('finish','Terminer la séance','check','primary',run.planId)}</div>
     </div>
-    <p class="workHelp">Saisis tes résultats réels, puis coche chaque exercice terminé. Laisse la charge vide pour le poids du corps.</p>
+    <p class="workHelp">Coche l’exercice pour valider les valeurs prévues. Modifie les écarts, précise les fourchettes et utilise la croix pour ignorer une série.</p>
     ${run.note?`<p class="coachNote">${esc(run.note.replace(/\s+/g,' '))}</p>`:''}
     ${run.moves.map((m,i)=>exerciseCard(m,i,i===index)).join('')}
     <div class="endRun">${btn('discard','Abandonner la saisie','trash','plain',run.planId)}</div>
@@ -468,6 +483,11 @@ function liveInput(input){
   const run=running(current)
   const move=run.moves[+card.dataset.index]
   if(input.dataset.part==='done'){
+    if(input.checked&&move.results.every(s=>s.skipped)){
+      input.checked=false
+      toggleSets(card,true)
+      return notice('Rétablis ou ajoute une série pour valider cet exercice.')
+    }
     move.done=input.checked
     $('#counter').textContent=doneCount(run)+' / '+run.moves.length+' exercices'
     $('#workProgress').value=doneCount(run)
@@ -479,6 +499,7 @@ function liveInput(input){
   }else{
     const set=move.results[+input.closest('.setRow').dataset.set]
     set[input.dataset.part]=input.value.trim()
+    delete set.suggested?.[input.dataset.part]
     input.removeAttribute('aria-invalid')
   }
   saveTraining(run)
@@ -488,8 +509,20 @@ function moveAction(button,action){
   const run=running(current)
   const move=run.moves[+card.dataset.index]
   if(action==='expand') return toggleSets(card,$('.sets',card).hidden)
-  if(action==='unit'){
+  if(action==='skipset'){
+    const row=button.closest('.setRow')
+    const index=+row.dataset.set
+    const set=move.results[index]
+    set.skipped=!set.skipped
+    row.outerHTML=setRow(move,set,index)
+    if(move.done&&move.results.every(s=>s.skipped)){
+      const done=$('[data-part="done"]',card)
+      done.checked=false
+      return liveInput(done)
+    }
+  }else if(action==='unit'){
     if(move.results.some(s=>s.count)&&!confirm('Changer l’unité de toutes les séries de cet exercice en conservant les nombres saisis ?')) return
+    for(const set of move.results) delete set.suggested?.count
     move.timed=!move.timed
     card.outerHTML=exerciseCard(move,+card.dataset.index,true)
   }else{
@@ -505,8 +538,9 @@ function reviewRun(run){
   for(const [i,m] of run.moves.entries()){
     const results=[]
     for(const [j,set] of m.results.entries()){
-      const kg=set.kg.replace(',','.')
-      const count=set.count
+      if(set.skipped) continue
+      const kg=setValue(set,'kg',m.done).replace(',','.')
+      const count=setValue(set,'count',m.done)
       if(!kg&&!count) continue
       const invalid=kg&&!/^\d+(?:\.\d+)?$/.test(kg)?'kg':count&&!/^\d+$/.test(count)?'count':''
       if(invalid) {
@@ -662,7 +696,7 @@ document.addEventListener('click',async e=>{
     case 'open':return go(running(id)?'training':'session',id)
     case 'start':return startTraining(id,button)
     case 'resume':return go('training',id)
-    case 'expand':case 'addset':case 'unit':return moveAction(button,a)
+    case 'expand':case 'addset':case 'unit':case 'skipset':return moveAction(button,a)
     case 'finish':return finishTraining(id)
     case 'discard':{
       const run=running(id)

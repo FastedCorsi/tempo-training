@@ -7,7 +7,7 @@ La page d’accueil est publique. Le contenu du carnet est chiffré avant public
 ## Utilisation
 
 - Ouvrir la page en HTTPS et saisir le code personnel ou sélectionner le fichier d’accès privé.
-- Dans le programme, ouvrir une séance et choisir **Démarrer la séance**. Saisir les résultats réels de chaque série et cocher les exercices terminés. Les saisies sont enregistrées dans le navigateur. Après un verrouillage, choisir **Reprendre**.
+- Dans le programme, ouvrir une séance et choisir **Démarrer la séance**. Les charges et les répétitions précises sont proposées pour chaque série prévue. Ajuster les écarts et compléter les fourchettes. La croix permet d’ignorer une série. Cocher l’exercice pour confirmer les valeurs proposées. Après un verrouillage, choisir **Reprendre**.
 - Choisir **Terminer la séance** pour préparer le bilan. Vérifier la durée et la série repère, puis renseigner son ressenti. Les temps en secondes restent dans le détail des séries. Enregistrer pour ajouter une seule ligne au suivi, avec le détail dans le commentaire.
 - Utiliser Échanges pour transférer les modifications au format chiffré `.tempo`. Les fiches modifiées des deux côtés nécessitent un choix à l’import.
 - Utiliser Excel pour télécharger la version actualisée ou le classeur initial. Les fichiers `.xlsx` sont en clair.

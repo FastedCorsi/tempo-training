@@ -338,7 +338,10 @@ dialog #toast{bottom:20%;width:min(380px,85vw)}
 .trackMove:has(input:checked){border-color:#475036;background:#1d2119}
 .sets{border-top:1px solid var(--line);padding:16px 24px}
 .sets .sub{font-size:.88rem;color:#c5cabf}
-.setRow{display:grid;grid-template-columns:36px 1fr 1fr;align-items:end;gap:12px;margin:12px 0}
+.setRow{display:grid;grid-template-columns:36px 1fr 1fr 40px;align-items:end;gap:12px;margin:12px 0}
+.setRow .icon{background:none;border-color:transparent;color:var(--mute);margin-bottom:4px}
+.setRow .icon:hover,.setRow.skipped .icon{background:var(--line);color:var(--lime)}
+.setRow.skipped label,.setRow.skipped b{opacity:.5;text-decoration:line-through}
 .setRow b{font-size:.9rem;font-weight:550;align-self:end;color:var(--lime);padding-bottom:13px}
 .setRow label{font-size:.8rem;color:var(--mute)}
 .setRow input{font-size:16px;scroll-margin:185px 0 100px;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -371,7 +374,8 @@ dialog .body #pickResult{white-space:nowrap;text-overflow:ellipsis}
   .expand strong{font-size:.98rem}
   .expand small{font-size:.78rem}
   .sets{padding:13px 16px}
-  .setRow{grid-template-columns:22px 1fr 1fr;gap:8px}
+  .setRow{grid-template-columns:20px 1fr 1fr 36px;gap:7px}
+  .setRow .icon{width:36px;margin-bottom:2px}
   .setRow input{padding:11px 10px}
   .sets .plain{font-size:.79rem;gap:4px}
 }
