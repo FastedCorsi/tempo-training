@@ -11,6 +11,7 @@ La page d’accueil est publique. Le contenu du carnet est chiffré avant public
 - Choisir **Terminer la séance** pour préparer le bilan. Vérifier la durée et la série repère, puis renseigner son ressenti. Les temps en secondes restent dans le détail des séries. Enregistrer pour ajouter une seule ligne au suivi, avec le détail dans le commentaire.
 - Utiliser Échanges pour transférer les modifications au format chiffré `.tempo`. Les fiches modifiées des deux côtés nécessitent un choix à l’import.
 - Utiliser Excel pour télécharger la version actualisée ou le classeur initial. Les fichiers `.xlsx` sont en clair.
+- Dans **Diète**, ouvrir le classeur privé du coach avec un compte Google autorisé ou télécharger sa version Excel séparément. Importer cette copie pour consulter les onglets visibles dans Tempo. Le lecteur affiche les valeurs enregistrées dans le classeur sans recalculer les formules. Pour les formats et les annotations d’origine, ouvrir le classeur. La copie locale de la diète est chiffrée à part dans ce navigateur pour le rôle connecté. Elle reste hors des sauvegardes d’entraînement `.tempo`. Réimporter le fichier pour l’actualiser.
 - Exporter une sauvegarde avant d’effacer le stockage du navigateur. Le cadenas verrouille le carnet.
 
 Ne jamais déposer ici de code privé, de fichier d’accès, de classeur ou de données lisibles.

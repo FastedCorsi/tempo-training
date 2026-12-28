@@ -1,7 +1,7 @@
 const utf = new TextEncoder()
 const text = new TextDecoder()
 export const unpack = str => Uint8Array.from(atob(str), c => c.charCodeAt(0))
-function pack(bytes) {
+export function pack(bytes) {
   let s = ''
   for (let i=0;i<bytes.length;i+=16384) s+=String.fromCharCode(...bytes.subarray(i,i+16384))
   return btoa(s)

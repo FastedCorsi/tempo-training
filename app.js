@@ -1,11 +1,13 @@
 import {unlock,save,revision,seal,readChanges,compare,unpack} from './vault.js'
 import {download,buildExcel} from './excel.js'
 import {GoogleSession} from './cloud.js'
+import {savedDiet,importDiet,sheetTable} from './diet.js'
 
 const $=(selector,root=document)=>root.querySelector(selector)
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
 const app=$('#app'),modal=$('#modal'),gate=$('#gate')
 const paths={
+  diet:'M4 3v6a3 3 0 0 0 6 0V3M7 3v18M19 3c-3 2-4 5-4 10h4m0-10v18',
   lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 5v2',
   eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0',
   off:'M3 3l18 18M9 5q7-2 13 7l-3 4M6 6l-4 6q6 10 15 6',
@@ -78,6 +80,7 @@ function closeModal(){
 }
 function lock(){
   epoch++
+  clearDiet()
   disconnectGoogle()
   activeSave=null
   clearInterval(clockTimer)
@@ -171,10 +174,10 @@ function go(next,id='',stay=false) {
 }
 function render(){
   clearInterval(clockTimer)
-  const pages={home,plan,logs,profile,library,session:detail,settings,training:trainingView}
+  const pages={home,plan,logs,diet,profile,library,session:detail,settings,training:trainingView}
   app.innerHTML=`<header><div class="head inner">
     <button class="brand" data-a="page" data-id="home" aria-label="Tempo, accueil"><img src="assets/tempo.svg" alt="">TEMPO</button>
-    <nav>${nav('home','Accueil')}${nav('plan','Programme')}${nav('logs','Suivi')}${nav('library','Exercices')}${nav('profile','Profil')}</nav>
+    <nav>${nav('home','Accueil')}${nav('plan','Programme')}${nav('logs','Suivi')}${nav('diet','Diète')}${nav('library','Exercices')}${nav('profile','Profil')}</nav>
     <div class="headtools">${btn('export','Excel','down','secondary small')}${tool('exchange','Échanges','transfer')}${tool('page','Paramètres','settings','settings')}${tool('lock','Verrouiller le carnet','lock')}</div>
     </div></header>
     <main class="inner content">${view==='training'?'':resumeBar()}${pages[view]()}</main>
@@ -259,6 +262,69 @@ function logs(){
       ${session.changes[id]?.value?.kind==='log'?`<div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>${btn('sendlog','Envoyer à Sheets','transfer','plain',id)}</div>`:''}</article>`).join(''))
 }
 const pair=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${pretty(value)}</dd></div>`
+let dietCopy=null,dietTab=0,dietLoading=false,dietFailed=false
+function clearDiet(){
+  dietCopy=null
+  dietTab=0
+  dietFailed=dietLoading=false
+}
+function dietLink(label,excel=false,style='secondary'){
+  const file=encodeURIComponent(source.diet.file)
+  return `<a class="dietLink ${style}" target="_blank" rel="noopener noreferrer" href="https://docs.google.com/spreadsheets/d/${file}/${excel?'export?format=xlsx':'edit?usp=drivesdk'}">${icon(excel?'down':'arrow')}${esc(label)}</a>`
+}
+function diet(){
+  if(!source.diet) return heading('Diète')+'<p>Recharge la page pour ouvrir la diète.</p>'
+  const title=heading('Diète',dietCopy?dietLink('Google Sheets',false,'secondary small'):'','Nutrition')
+  if(!dietCopy&&!dietLoading&&!dietFailed){
+    dietLoading=true
+    const ref=session
+    savedDiet(ref).then(copy=>{
+      if(ref!==session||dietCopy) return
+      dietCopy=copy
+      if(view==='diet') render()
+    }).catch(()=>{
+      if(ref!==session) return
+      dietFailed=true
+      if(view==='diet') render()
+    })
+  }
+  const upload=btn('dietimport',dietCopy?'Actualiser avec un fichier Excel':'Importer la diète (.xlsx)','file','secondary')
+  const buttons=dietLink('Télécharger la diète',true)
+  if(!dietCopy){
+    return title+`<section class="panel dietStart">
+      <div class="dietMark">${icon('diet')}</div>
+      <h2>Plan alimentaire</h2>
+      <p>Consulte la dernière version de ton coach avec le compte Google qui a accès au document.</p>
+      <div class="dietButtons">${dietLink('Ouvrir la diète',false,'primary')}${buttons}</div>
+    </section>
+    <section class="panel dietLocal"><div><h3>Lire la diète dans Tempo</h3>
+      <p>${dietFailed?'Lecture de la copie impossible. Le fichier précédent est conservé. ':''}Télécharge le classeur, puis choisis-le ici pour consulter ses onglets. La copie est chiffrée dans ce navigateur.</p></div>${upload}</section>`
+  }
+  const sheet=dietCopy.tabs[dietTab]
+  const stamp=dietCopy.timestamp?'Copie importée le '+new Date(dietCopy.timestamp).toLocaleDateString('fr-FR'):'Copie du classeur du coach'
+  return title+`<section class="panel dietBook">
+    <div class="dietTabs">${dietCopy.tabs.map((t,i)=>`<button data-a="diettab" data-id="${i}" aria-pressed="${i===dietTab}">${esc(t.title)}</button>`).join('')}</div>
+    ${sheetTable(sheet,esc)}
+    <div class="dietFooter"><span>${stamp} · Lecture seule</span>${btn('dietcopy','Télécharger cette copie','down','plain')}</div>
+    </section>
+    <section class="panel dietLocal"><div><h3>Version du coach</h3><p>Les modifications du fichier Google ne sont pas reprises automatiquement. Télécharge la dernière version puis importe-la ici.</p></div><div class="stack">${buttons}${upload}</div></section>`
+}
+$('#dietFile').onchange=async e=>{
+  const file=e.target.files[0],ref=session
+  e.target.value=''
+  if(!ref||!file) return
+  try {
+    const copy=await importDiet(ref,file,()=>ref===session)
+    if(ref!==session) return
+    dietCopy=copy
+    dietFailed=false
+    dietTab=0
+    if(view==='diet') render()
+    notice('Diète enregistrée dans ce navigateur.')
+  }catch(err){
+    if(ref===session) notice(err.name==='QuotaExceededError'?'Stockage insuffisant. La copie précédente est conservée.':'Choisis un classeur .xlsx lisible de 2 Mo maximum.')
+  }
+}
 function library(){
   return heading('Exercices',btn('exercise','Ajouter un exercice','plus','primary'),'Bibliothèque')+
     `<label class="search">${icon('search')}<input id="search" type="search" placeholder="Rechercher un exercice, une zone, du matériel…" aria-label="Rechercher un exercice"></label>
@@ -847,7 +913,8 @@ async function restoreDrive(){
 function exportPanel() {
   dialog('Télécharger en Excel',`<p>Les six onglets sont réunis dans un seul classeur Excel.</p>
     <div class="stack">${btn('xlsx','Télécharger le carnet à jour (.xlsx)','down','primary')}
-    ${btn('original','Télécharger le fichier d’origine (.xlsx)','down')}</div>
+    ${btn('original','Télécharger le fichier d’origine (.xlsx)','down')}
+    ${source.diet?dietLink('Télécharger la diète (.xlsx)',true):''}</div>
     <aside class="hint">${icon('lock')}<p>Ces fichiers Excel contiennent les informations privées en clair. Garde-les dans un endroit sûr.</p></aside>`)
 }
 function exchange() {
@@ -942,6 +1009,9 @@ document.addEventListener('click',async e=>{
       return
     case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>La session se verrouille après 30 minutes d’inactivité. La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
     case 'export':return exportPanel()
+    case 'dietimport':return $('#dietFile').click()
+    case 'dietcopy':if(dietCopy) download(unpack(dietCopy.workbook),'Tempo-diete.xlsx');return
+    case 'diettab':dietTab=Number(id);render();return
     case 'exchange':return exchange()
     case 'google':return googlePanel()
     case 'setupgoogle':return setupGoogle()
