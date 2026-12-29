@@ -184,8 +184,17 @@ async function openAccount(account,allowPicker){
       'Ouverture impossible. Vérifie ton compte Google, ta connexion et le stockage du navigateur. Les saisies existantes sont conservées.')
   }
 }
+// Le sélecteur communique aussi avec sa fenêtre parente pendant le chargement.
+// Seule une réponse finale de Tempo peut fermer la fenêtre.
+function googleReply(event,frame,choosingFile) {
+  if(!frame||event.source!==frame.contentWindow||event.origin!==location.origin) return false
+  const message=event.data
+  if(!message||typeof message!=='object') return false
+  if(typeof message.error==='string'&&message.error) return true
+  return choosingFile?typeof message.selected==='string':typeof message.token==='string'
+}
 window.addEventListener('message',event=>{
-  if(session||!loginFrame||event.source!==loginFrame.contentWindow||event.origin!==location.origin) return
+  if(session||!googleReply(event,loginFrame,!!pendingAccount)) return
   const message=event.data
   loginFrame=null
   if(modal.open) closeModal()
@@ -849,7 +858,7 @@ function openGoogleFrame(purpose='coach',id=''){
   }
 }
 window.addEventListener('message',async event=>{
-  if(!session||!googleFrame||event.source!==googleFrame.contentWindow||event.origin!==location.origin) return
+  if(!session||!googleReply(event,googleFrame,true)) return
   const message=event.data
   const {purpose,report,rev}=googleFrame.dataset
   googleFrame=null
