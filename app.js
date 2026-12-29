@@ -259,7 +259,8 @@ function logs(){
     `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.some(l=>l.fields[3]!=='')?level.reduce((total,l)=>total+Number(l.fields[3]),0)+' min':'Durée non renseignée'}</span></div>`+
     entries.map(({id,fields:f})=>`<article class="panel padded log"><div class="row"><div><span class="eyebrow">${join(compact(f[0]),f[1])}</span><h2>${esc(f[2])}</h2></div>${tool('editlog','Modifier le suivi','edit',id)}</div>
       <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl>
-      ${session.changes[id]?.value?.kind==='log'?`<div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>${btn('sendlog','Envoyer à Sheets','transfer','plain',id)}</div>`:''}</article>`).join(''))
+      ${session.changes[id]?.value?.kind==='log'?`<div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>
+        <div class="reportActions">${btn('sharelog','Partager le bilan','arrow','secondary small',id)}${btn('sendlog','Envoyer à Sheets','transfer','plain',id)}</div></div>`:''}</article>`).join(''))
 }
 const pair=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${pretty(value)}</dd></div>`
 let dietCopy=null,dietTab=0,dietLoading=false,dietFailed=false
@@ -910,6 +911,24 @@ async function restoreDrive(){
       <div class="stack">${files.map(f=>btn('openCopy',new Date(f.createdTime).toLocaleString('fr-FR'),'down','secondary',f.id)).join('')}${btn('google','Retour','back','plain')}</div>`)
   }catch(err){if(element.isConnected) element.textContent=err.message}
 }
+function shareReport(id){
+  const entry=session.changes[id]
+  if(entry?.value?.kind!=='log') return
+  const fields=entry.value.fields
+  const lines=source.logLabels.map((label,i)=>{
+    const raw=fields[i]
+    const value=i===0&&raw?compact(raw):[3,4,5,7,8,9].includes(i)?raw.replace('.',','):raw
+    return label+' — '+(value||'—')
+  })
+  dialog('Partager le bilan',`<p>Seule cette séance sera partagée. Le texte inclut ton ressenti et tes séries. Vérifie le destinataire avant l’envoi.</p>
+    <div class="stack">
+      ${navigator.share?btn('reportshare','Partager le texte','arrow','primary'):''}
+      ${btn('reportcopy','Copier le texte','file',navigator.share?'secondary':'primary')}
+      ${btn('reportfile','Exporter ce bilan (.tempo)','down','secondary',id)}
+    </div>
+    <p>Le fichier .tempo est chiffré. Il contient uniquement ce bilan et s’ouvre dans Échanges.</p>
+    <label>Aperçu du texte<textarea id="reportText" readonly rows="8">${esc(lines.join('\n'))}</textarea></label>`)
+}
 function exportPanel() {
   dialog('Télécharger en Excel',`<p>Les six onglets sont réunis dans un seul classeur Excel.</p>
     <div class="stack">${btn('xlsx','Télécharger le carnet à jour (.xlsx)','down','primary')}
@@ -1028,6 +1047,31 @@ document.addEventListener('click',async e=>{
     case 'backup':return syncToGoogle('',false,true)
     case 'restore':return restoreDrive()
     case 'openCopy':return reviewImport(googleSession.download(id))
+    case 'sharelog':return shareReport(id)
+    case 'reportcopy':{
+      const field=$('#reportText',modal)
+      try{
+        await navigator.clipboard.writeText(field.value)
+        if(token===epoch) notice('Texte copié. Tu peux le coller dans ton message.')
+      }catch{
+        if(field.isConnected){field.focus();field.select();notice('Choisis Copier dans le texte sélectionné.')}
+      }
+      return
+    }
+    case 'reportshare':{
+      try{await navigator.share({text:$('#reportText',modal).value})}
+      catch(err){if(token===epoch&&err.name!=='AbortError') notice('Partage indisponible. Utilise Copier le texte.')}
+      return
+    }
+    case 'reportfile':{
+      const entry=session.changes[id]
+      if(entry?.value?.kind!=='log') return
+      try{
+        const body=await seal(session.key,{[id]:entry})
+        if(token===epoch) download(body,`Tempo-bilan-${entry.value.fields[0]}.tempo`,'application/octet-stream')
+      }catch{if(token===epoch) notice('Export du bilan impossible.')}
+      return
+    }
     case 'sendlog':{
       if(!googleSession?.active||googleSession.access!=='edit') return googlePanel()
       return syncToGoogle(id,true,false)
