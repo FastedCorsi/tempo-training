@@ -9,9 +9,9 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; frame-src 'self'; connect-src 'self' https://www.googleapis.com https://sheets.googleapis.com; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Tempo — Carnet d’entraînement</title>
 <link rel="icon" href="assets/tempo.svg">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 <link rel="preload" href="assets/anton.woff2" as="font" type="font/woff2" crossorigin>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=2"></script>
 </head>
 <body>
 <main id="gate">
@@ -24,25 +24,19 @@
     <div class="ticks" aria-hidden="true"></div>
   </section>
   <section class="access">
-    <form id="enter" autocomplete="off">
+    <div id="enter">
       <div class="lockmark" data-icon="lock"></div>
       <h2>Accès privé</h2>
-      <p>Entre ton code personnel pour accéder à ton programme et à ton suivi.</p>
-      <label for="code">Code d’accès</label>
-      <div class="secret">
-        <input type="password" id="code" placeholder="Saisis ton code" autocomplete="off" required maxlength="80" spellcheck="false" autocapitalize="characters" aria-describedby="error">
-        <button type="button" class="icon" data-a="eye" aria-label="Afficher le code" data-icon="eye"></button>
-      </div>
+      <p>Choisis ton compte Google pour retrouver ton programme et tes séances.</p>
+      <div id="connection"></div>
       <p id="error" role="alert"></p>
-      <button class="primary" id="unlock">Ouvrir mon carnet <span data-icon="arrow"></span></button>
-      <button class="plain" data-a="keyfile" type="button"><span data-icon="file"></span>Ouvrir un fichier d’accès</button>
+      <p class="members">Tempo accède uniquement aux fichiers Drive que tu sélectionnes ou qu’il crée. <a href="confidentialite.html" target="_blank" rel="noopener noreferrer">Confidentialité</a></p>
       <noscript>Active JavaScript pour ouvrir le carnet.</noscript>
-    </form>
-    <div class="footnote"><span data-icon="shield"></span>Déchiffrement sur cet appareil</div>
+    </div>
+    <div class="footnote"><span data-icon="shield"></span>Données chiffrées sur cet appareil</div>
   </section>
 </main>
 <div id="app" hidden></div>
-<input type="file" id="keyfile" hidden accept=".txt,text/plain">
 <input type="file" id="file" hidden accept=".tempo">
 <input type="file" id="dietFile" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
 <dialog id="modal" aria-labelledby="modal-heading"></dialog>

@@ -2,6 +2,7 @@
 !/.gitignore
 !/.nojekyll
 !/index.html
+!/confidentialite.html
 !/app.js
 !/vault.js
 !/style.css
@@ -11,6 +12,7 @@
 !/assets/*-license.txt
 !/assets/*.jpg
 !/assets/tempo.svg
+!/assets/google.png
 !/README.md
 !/assets/fflate.js
 !/excel.js

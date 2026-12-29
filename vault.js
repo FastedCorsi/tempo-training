@@ -21,26 +21,44 @@ export async function seal(key, changes) {
   return pack(blob)
 }
 export const readChanges=(key, body)=>openBox(key,body,purpose)
-export async function unlock(code) {
-  const normalized=code.toUpperCase().replace(/[-\s]/g,'')
-  if(!/^[A-HJKMNP-TV-Z0-9]{30}$/.test(normalized)) return null
+export async function configuration(){
   const response=await fetch('./carnet.bin',{cache:'no-store',credentials:'omit',redirect:'error'})
   if(!response.ok) throw Error()
   const envelope=await response.json()
-  if(envelope.format!==1) throw Error()
-  const material=await crypto.subtle.importKey('raw',utf.encode(normalized),'PBKDF2',false,['deriveKey'])
-  const slots=await Promise.all(envelope.slots.map(async slot=>{
-    const kek=await crypto.subtle.deriveKey({name:'PBKDF2',salt:unpack(slot.salt),iterations:600000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt'])
-    return openBox(kek,slot.box,'tempo/access/1').catch(()=>null)
-  }))
-  const match=slots.find(Boolean)
-  if(!match) return null
-  const key=await crypto.subtle.importKey('raw',unpack(match.key),'AES-GCM',false,['encrypt','decrypt'])
-  const source=await openBox(key,envelope.box,'tempo/content/1')
-  const store='tempo.v1.'+envelope.slots[0].salt
+  if(envelope.format!==2||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(envelope.client)||
+    !/^[\w-]{15,120}$/.test(envelope.accessFile)||!envelope.box||!envelope.picker) throw Error()
+  return envelope
+}
+const importKey=encoded=>crypto.subtle.importKey('raw',unpack(encoded),'AES-GCM',false,['encrypt','decrypt'])
+export async function unlock(envelope,account,active) {
+  // Google Drive contrôle l'accès au fichier privé pour chaque nouvelle session.
+  const member=await account.memberId()
+  const access=await account.download(envelope.accessFile)
+  if(!active()||!account.active) throw Error()
+  const key=await importKey(access)
+  const {source,legacy,athlete,coach}=await openBox(key,envelope.box,'tempo/content/2')
+  const role=member===athlete?'athlete':member===coach?'coach':''
+  if(!role||!member||!active()) throw Error('denied')
+  const legacyKey=await importKey(legacy.key)
+  const store='tempo.v2.'+envelope.accessFile
   const snapshot=localStorage.getItem(store)
-  const changes=snapshot ? await readChanges(key,snapshot) : {}
-  return {key, store, source, changes, snapshot, role:match.role}
+  const result={key,store,source,legacyKey,legacyStore:legacy.store,changes:{},snapshot,role,member}
+  if(snapshot!==null) result.changes=await readChanges(key,snapshot)
+  else {
+    // Conserver l'original. Ne jamais présenter un carnet vide si la reprise échoue.
+    const previous=localStorage.getItem(legacy.store)
+    if(previous!==null){
+      const imported=await readChanges(legacyKey,previous)
+      compare({},imported)
+      await save(result,imported,()=>active()&&account.active&&localStorage.getItem(legacy.store)===previous)
+      result.migrated=true
+    }
+  }
+  return result
+}
+export async function restore(session,encrypted) {
+  try{return await readChanges(session.key,encrypted)}
+  catch{return readChanges(session.legacyKey,encrypted)}
 }
 
 export async function save(session,changes,active) {

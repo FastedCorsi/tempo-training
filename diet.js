@@ -1,5 +1,5 @@
 import {unzipSync,strFromU8} from './assets/fflate.js'
-import {pack,unpack,seal,readChanges} from './vault.js'
+import {pack,unpack,seal,readChanges} from './vault.js?v=2'
 
 const elements=(node,name)=>Array.from(node?.getElementsByTagNameNS('*',name)||[])
 const text=(node,name)=>elements(node,name).map(t=>t.textContent).join('')
@@ -82,7 +82,8 @@ function parseBook(bytes){
 const storageKey=ref=>ref.store+'.nutrition.'+ref.role
 export async function savedDiet(ref){
   const body=localStorage.getItem(storageKey(ref))
-  const value=body?await readChanges(ref.key,body):ref.source.diet
+  const previous=body===null?localStorage.getItem(ref.legacyStore+'.nutrition.'+ref.role):null
+  const value=body?await readChanges(ref.key,body):previous?await readChanges(ref.legacyKey,previous):ref.source.diet
   return value?.workbook?{...value,tabs:parseBook(unpack(value.workbook))}:null
 }
 export async function importDiet(ref,file,active){

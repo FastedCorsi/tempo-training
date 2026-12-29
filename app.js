@@ -1,7 +1,7 @@
-import {unlock,save,revision,seal,readChanges,compare,unpack} from './vault.js'
-import {download,buildExcel} from './excel.js'
-import {GoogleSession} from './cloud.js'
-import {savedDiet,importDiet,sheetTable} from './diet.js'
+import {configuration,unlock,save,revision,seal,restore,compare,unpack} from './vault.js?v=2'
+import {download,buildExcel} from './excel.js?v=2'
+import {GoogleSession} from './cloud.js?v=2'
+import {savedDiet,importDiet,sheetTable} from './diet.js?v=2'
 
 const $=(selector,root=document)=>root.querySelector(selector)
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
@@ -9,8 +9,6 @@ const app=$('#app'),modal=$('#modal'),gate=$('#gate')
 const paths={
   diet:'M4 3v6a3 3 0 0 0 6 0V3M7 3v18M19 3c-3 2-4 5-4 10h4m0-10v18',
   lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 5v2',
-  eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0',
-  off:'M3 3l18 18M9 5q7-2 13 7l-3 4M6 6l-4 6q6 10 15 6',
   arrow:'M3 12h17m-7-7 7 7-7 7',back:'M21 12H4m7-7-7 7 7 7',
   shield:'M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5L12 2ZM8 12l3 3 5-6',
   file:'M14 2H5v20h14V7l-5-5v6h5M9 14l3-3 3 3m-3-3v7',
@@ -93,9 +91,7 @@ function lock(){
   gate.hidden=false
   $('#toast').hidden=true
   $('#toast').textContent=''
-  $('#code').value=''
-  $('#error').textContent=''
-  showKey(false)
+  showLogin()
   window.scrollTo(0,0)
 }
 function activity(){
@@ -105,66 +101,116 @@ function activity(){
 }
 for(const name of ['pointerdown','keydown','scroll']) document.addEventListener(name,activity,{capture:true,passive:true})
 setInterval(()=>{if(session&&Date.now()>expire) lock()},5000)
-window.addEventListener('pagehide',lock)
+window.addEventListener('pagehide',()=>{if(session||pendingAccount) lock()})
 document.addEventListener('visibilitychange',()=>{if(session&&Date.now()>expire) lock()})
 window.addEventListener('storage',e=>{if(session&&(e.key===session.store||!e.key)){lock();notice('Carnet mis à jour dans un autre onglet. Rouvre-le pour continuer.')}})
 
-function showKey(show) {
-  $('#code').type=show?'text':'password'
-  const toggle=$('[data-a="eye"]')
-  toggle.innerHTML=icon(show?'off':'eye')
-  toggle.setAttribute('aria-label',show?'Masquer le code':'Afficher le code')
+let envelope,pendingAccount,loginFrame,loginTimer
+const outputError=message=>$('#error').textContent=message
+const connection=$('#connection')
+function cancelLogin(){
+  clearTimeout(loginTimer)
+  pendingAccount?.close()
+  pendingAccount=null
+  loginFrame=null
+  connection.replaceChildren()
 }
-$('#enter').onsubmit=async e=>{
-  e.preventDefault()
-  const token=++epoch
-  const button=$('#unlock')
-  const error=$('#error')
-  error.textContent=''
-  button.disabled=true
-  button.textContent='Ouverture…'
+async function showLogin(message=''){
+  const at=epoch
+  cancelLogin()
+  outputError(message)
+  connection.textContent='Préparation de la connexion…'
   try {
-    const result=await unlock($('#code').value)
-    if(token!==epoch) return
-    if(!result) {
-      error.textContent='Code incorrect. Vérifie ton fichier d’accès.'
-      $('#code').select()
-      return
+    envelope=await configuration()
+    if(at!==epoch||session) return
+    const frame=document.createElement('iframe')
+    frame.title='Connexion Google'
+    frame.className='googleFrame'
+    frame.onload=()=>{
+      if(frame===loginFrame) frame.contentWindow.postMessage({client:envelope.client},location.origin)
     }
+    frame.src='google.html?v=2'
+    loginFrame=frame
+    connection.replaceChildren(frame)
+  } catch {
+    if(at!==epoch) return
+    outputError('Connexion indisponible. Vérifie ton réseau puis réessaie.')
+    connection.innerHTML=btn('retry','Réessayer','arrow','secondary')
+  }
+}
+function selectAccess(account){
+  const {client,picker,accessFile}=envelope
+  dialog('Autoriser Tempo',`<p>Pour la première connexion, sélectionne « Tempo · Accès privé » dans Google Drive. Si ce fichier n’apparaît pas, vérifie le compte choisi.</p>
+    <iframe title="Fichier privé Tempo" class="googleFrame chooseFile" src="google.html?v=2"></iframe>`,null,true)
+  const frame=$('iframe',modal)
+  loginFrame=frame
+  frame.onload=()=>{
+    if(frame===loginFrame&&account===pendingAccount)
+      frame.contentWindow.postMessage({client,picker,file:accessFile,access:true,token:account.token},location.origin)
+  }
+}
+async function openAccount(account,allowPicker){
+  const at=++epoch
+  const current=()=>at===epoch&&pendingAccount===account
+  connection.textContent='Vérification de ton accès…'
+  try {
+    const result=await unlock(envelope,account,current)
+    if(!current()||!account.active) throw Error()
     source=result.source
-    const config=localStorage.getItem(result.store+'.google')
-    if(config&&source.google&&!source.google.client) {
-      try{
-        const {client,picker}=await readChanges(result.key,config)
-        if(validConfig(client,picker)) Object.assign(source.google,{client,picker})
-      }catch{ /* Une configuration locale illisible ne bloque pas le carnet. */ }
-    }
-    if(token!==epoch) return
+    Object.assign(source.google,{client:envelope.client,picker:envelope.picker})
     db=model(result.changes)
+    account.file=source.google.file
     session=result
+    googleSession=account
+    pendingAccount=null
+    cancelLogin()
     expire=Date.now()+30*60*1000
     gate.hidden=true
     app.hidden=false
-    $('#code').value=''
-    showKey(false)
+    expiryTimer=setTimeout(()=>{
+      if(googleSession!==account) return
+      disconnectGoogle()
+      googleMessage='Accès Google expiré. Tes saisies restent sur cet appareil.'
+      if($('#googleInfo')||googleFrame) googlePanel()
+      refreshStatus()
+    },Math.max(0,account.deadline-Date.now()))
     go('home')
-  }catch{
-    lock()
-    error.textContent='Ouverture impossible. Vérifie ta connexion et autorise le stockage local dans ton navigateur.'
-  }finally{
-    button.disabled=false
-    button.innerHTML='Ouvrir mon carnet '+icon('arrow')
+    if(result.migrated) notice('Tes anciennes saisies ont été récupérées sur cet appareil.')
+  }catch(err){
+    if(!current()) return
+    if(allowPicker&&err.status===404&&account.active) return selectAccess(account)
+    session=source=db=null
+    showLogin(err.message==='denied'?'Ce compte Google n’est pas autorisé à ouvrir ce carnet.':err.message==='stale'?'Le carnet a changé. Réessaie.':
+      'Ouverture impossible. Vérifie ton compte Google, ta connexion et le stockage du navigateur. Les saisies existantes sont conservées.')
   }
 }
-$('#keyfile').onchange=async e=>{
-  const file=e.target.files[0]
-  e.target.value=''
-  if(!file || file.size>8192) return $('#error').textContent='Choisis le petit fichier d’accès .txt.'
-  const value=(await file.text()).match(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){5}\r?$/m)
-  if(!value) return $('#error').textContent='Ce fichier ne contient pas de code Tempo.'
-  $('#code').value=value[0].trim()
-  $('#enter').requestSubmit()
-}
+window.addEventListener('message',event=>{
+  if(session||!loginFrame||event.source!==loginFrame.contentWindow||event.origin!==location.origin) return
+  const message=event.data
+  loginFrame=null
+  if(modal.open) closeModal()
+  if(message?.error) {
+    cancelLogin()
+    outputError(String(message.error))
+    connection.innerHTML=btn('retry','Réessayer','arrow','secondary')
+    return
+  }
+  if(pendingAccount){
+    if(message?.selected===envelope.accessFile) return openAccount(pendingAccount,false)
+    return showLogin('Fichier privé non autorisé.')
+  }
+  if(typeof message?.token!=='string'||!message.token||!Number.isFinite(message.lifetime)||message.lifetime<=30)
+    return showLogin('Autorisation Google non confirmée.')
+  pendingAccount=new GoogleSession({},message.token,Math.min(3600,message.lifetime))
+  loginTimer=setTimeout(()=>{
+    if(!pendingAccount) return
+    epoch++
+    closeModal()
+    showLogin('Connexion expirée. Réessaie.')
+  },120000)
+  openAccount(pendingAccount,true)
+})
+showLogin()
 function go(next,id='',stay=false) {
   if(next==='session'&&view!=='session') returnPage=view
   view=next
@@ -290,16 +336,16 @@ function diet(){
     })
   }
   const upload=btn('dietimport',dietCopy?'Actualiser avec un fichier Excel':'Importer la diète (.xlsx)','file','secondary')
-  const buttons=dietLink('Télécharger la diète',true)
+  const buttons=btn('dietgoogle',dietCopy?'Actualiser depuis Google':'Charger depuis Google','transfer','primary')+dietLink('Télécharger la diète',true)
   if(!dietCopy){
     return title+`<section class="panel dietStart">
       <div class="dietMark">${icon('diet')}</div>
       <h2>Plan alimentaire</h2>
       <p>Consulte la dernière version de ton coach avec le compte Google qui a accès au document.</p>
-      <div class="dietButtons">${dietLink('Ouvrir la diète',false,'primary')}${buttons}</div>
+      <div class="dietButtons">${buttons}${dietLink('Ouvrir la diète')}</div>
     </section>
     <section class="panel dietLocal"><div><h3>Lire la diète dans Tempo</h3>
-      <p>${dietFailed?'Lecture de la copie impossible. Le fichier précédent est conservé. ':''}Télécharge le classeur, puis choisis-le ici pour consulter ses onglets. La copie est chiffrée dans ce navigateur.</p></div>${upload}</section>`
+      <p>${dietFailed?'Lecture de la copie impossible. Le fichier précédent est conservé. ':''}Charge le fichier du coach depuis Google ou importe une copie Excel. La copie est chiffrée dans ce navigateur.</p></div>${upload}</section>`
   }
   const sheet=dietCopy.tabs[dietTab]
   const stamp=dietCopy.timestamp?'Copie importée le '+new Date(dietCopy.timestamp).toLocaleDateString('fr-FR'):'Copie du classeur du coach'
@@ -308,12 +354,29 @@ function diet(){
     ${sheetTable(sheet,esc)}
     <div class="dietFooter"><span>${stamp} · Lecture seule</span>${btn('dietcopy','Télécharger cette copie','down','plain')}</div>
     </section>
-    <section class="panel dietLocal"><div><h3>Version du coach</h3><p>Les modifications du fichier Google ne sont pas reprises automatiquement. Télécharge la dernière version puis importe-la ici.</p></div><div class="stack">${buttons}${upload}</div></section>`
+    <section class="panel dietLocal"><div><h3>Version du coach</h3><p>Actualise la copie pour récupérer les dernières modifications du coach. Le fichier partagé reste inchangé.</p></div><div class="stack">${buttons}${upload}</div></section>`
 }
 $('#dietFile').onchange=async e=>{
   const file=e.target.files[0],ref=session
   e.target.value=''
   if(!ref||!file) return
+  await saveDiet(ref,file)
+}
+async function loadGoogleDiet(select=true){
+  const account=googleSession,ref=session
+  if(!account?.active) return googlePanel()
+  const action=$('[data-a=dietgoogle]')
+  if(action) action.disabled=true
+  try{
+    const file=await account.dietWorkbook(ref.source.diet.file)
+    if(account===googleSession&&account.active) await saveDiet(ref,file)
+  }catch(err){
+    if(account!==googleSession) return
+    if(select&&err.status===404&&view==='diet'&&!modal.open) return openGoogleFrame('diet')
+    notice(err.message)
+  }finally{if(action) action.disabled=false}
+}
+async function saveDiet(ref,file){
   try {
     const copy=await importDiet(ref,file,()=>ref===session)
     if(ref!==session) return
@@ -355,7 +418,7 @@ function dialog(title,content,submitAction=null,wide=false,actions='') {
   if(!modal.open) modal.showModal()
   modal.scrollTop=0
 }
-modal.addEventListener('cancel',e=>{e.preventDefault();closeModal()})
+modal.addEventListener('cancel',e=>{e.preventDefault();closeModal();if(!session) showLogin()})
 modal.addEventListener('submit',async e=>{
   e.preventDefault()
   const submit=onSubmit
@@ -721,8 +784,7 @@ function editLog(id,planId,finish=null) {
     if(pick) $('[name=v2]',modal).value=pick.title
   }
 }
-const validConfig=(client,picker)=>/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(client)&&/^AIza[\w-]{35}$/.test(picker)
-const googleLabel=()=>googleSession?.active?'Gérer Google':'Connecter Google'
+const googleLabel=()=>googleSession?.active?'Gérer Google':'Reconnexion Google'
 const autoLabel=()=>[googleSession.autoSheet?'Envoi au coach':'',googleSession.autoDrive?'Copie chiffrée sur Drive':''].filter(Boolean).join(' · ')
 function googleStatus(){
   if(googleMessage) return googleMessage
@@ -751,44 +813,12 @@ function disconnectGoogle(){
   sentLogs.clear()
   refreshStatus()
 }
-function setupGoogle() {
-  const config=source.google
-  dialog('Configurer Google',`<p>Configuration du site à faire une seule fois. Utilise uniquement les identifiants publics du projet Tempo. Ne saisis jamais ton mot de passe ou un secret client.</p>
-    <details class="setup"><summary>Configuration dans Google Cloud</summary>
-      <ol><li>Dans un projet dédié, active Google Drive API, Google Sheets API et Google Picker API.</li>
-      <li>Dans Google Auth Platform, déclare l’application et les comptes de test autorisés. Ajoute l’accès <code>drive.file</code>.</li>
-      <li>Crée un client OAuth pour application Web. Origine JavaScript autorisée <code>${esc(location.origin)}</code>.</li>
-      <li>Crée une clé de navigateur limitée à Google Picker API et au site <code>${esc(location.origin)}/*</code>.</li></ol>
-      <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Ouvrir Google Cloud ↗</a>
-    </details>
-    <div class="stack">${field('client','Identifiant client OAuth Web',config.client,'text','required autocapitalize="off" spellcheck="false"')}
-    ${field('picker','Clé navigateur de Google Picker',config.picker,'text','required autocapitalize="off" spellcheck="false"')}</div>
-    <p>Ces paramètres sont enregistrés chiffrés sur cet appareil.</p>`,async form=>{
-    const client=val(form,'client'),picker=val(form,'picker')
-    if(!validConfig(client,picker)) return $('#issue').textContent='Vérifie l’identifiant Web et la clé de navigateur Google Picker.'
-    const ref=session
-    const saved=await seal(ref.key,{client,picker})
-    if(ref!==session) return
-    localStorage.setItem(ref.store+'.google',saved)
-    Object.assign(config,{client,picker})
-    googlePanel()
-  })
-}
 function googlePanel(){
   const g=googleSession,config=source.google
   if(!config?.file) return dialog('Google','<p>Recharge la page pour obtenir la configuration du classeur.</p>')
   const link=`<a class="sheetLink" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(config.file)}/edit" rel="noopener noreferrer" target="_blank">Ouvrir le classeur du coach ↗</a>`
   const info=`<p id="googleInfo" role="status">${esc(googleStatus())}</p>`
-  const privacy=`<p>Ton code Tempo reste nécessaire. Google te donne accès au classeur que tu choisis et aux fichiers créés par Tempo. La connexion prend fin au verrouillage ou à l’expiration de l’accès.</p>`
-  if(!g?.active){
-    const ready=validConfig(config.client,config.picker)
-    return dialog('Connexion Google',`${info}
-      ${ready?btn('authorize','Continuer avec Google','arrow','primary'):
-        `<div class="gNote"><h3>Activation nécessaire</h3><p>La connexion du site attend ses identifiants Google Cloud.</p>${btn('setupgoogle','Configurer Google','settings')}</div>`}
-      <h3>Suivi partagé</h3><p>Envoie les 12 champs de tes bilans au coach dans « ${esc(source.tabs[3])} ». Utilise un compte avec le rôle Éditeur.</p>${link}
-      <h3>Sauvegarde personnelle</h3><p>Conserve une copie chiffrée du carnet sur ton Drive et retrouve-la sur un autre appareil. Cette copie reste séparée du fichier du coach.</p>
-      ${privacy}${ready&&localStorage.getItem(session.store+'.google')?btn('setupgoogle','Revoir la configuration','settings','plain'):''}`)
-  }
+  if(!g?.active) return dialog('Reconnexion Google',info+btn('lock','Fermer le carnet et me reconnecter','lock','primary'))
   dialog('Compte Google',`${info}
     <h3>Suivi partagé</h3>
     <p>${g.access==='edit'?'Classeur vérifié · Écriture autorisée.':'Sélectionne le fichier partagé pour vérifier tes droits.'} Une fois activé, chaque bilan enregistré pendant cette connexion envoie ses 12 champs, y compris le ressenti et le détail des séries, aux personnes ayant accès au classeur.</p>
@@ -797,29 +827,43 @@ function googlePanel(){
     <div class="stack">${btn('backup','Sauvegarder maintenant','lock')}
     ${btn('enableDrive',g.autoDrive?'Arrêter les copies automatiques':'Sauvegarder après chaque bilan','check')}
     ${btn('restore','Retrouver une sauvegarde','down')}</div>
-    <div class="gBottom">${btn('disconnect','Déconnecter Google','','plain')}<span>Accès temporaire</span></div>`)
+    <div class="gBottom">${btn('disconnect','Se déconnecter','','plain')}<span>Accès temporaire</span></div>`)
   refreshStatus()
 }
-function openGoogleFrame(pick){
+function openGoogleFrame(purpose='coach',id=''){
   const config=source.google
-  if(!validConfig(config.client,config.picker)||pick&&!googleSession?.active) return googlePanel()
-  dialog(pick?'Classeur du coach':'Connexion Google',
-    `<p>${pick?'Choisis le fichier partagé. Tempo vérifiera ton accès avant tout envoi.':'Sélectionne ton compte dans la fenêtre Google. Tu choisiras ensuite les envois à activer.'}</p>
-    <iframe title="Autorisation Google" class="googleFrame${pick?' chooseFile':''}" src="google.html"></iframe>`,null,pick)
+  if(!googleSession?.active) return googlePanel()
+  const diet=purpose==='diet'
+  const file=diet?source.diet.file:config.file
+  const prompt=diet?'Choisis la diète à lire. Le fichier restera inchangé.':id?
+    'Choisis le classeur du coach pour y envoyer les 12 champs du bilan sélectionné, y compris le ressenti et les séries.':'Choisis le fichier partagé. Tempo vérifiera ton accès avant tout envoi.'
+  dialog(diet?'Diète du coach':'Classeur du coach',
+    `<p>${prompt}</p><iframe title="Autorisation Google" class="googleFrame chooseFile" src="google.html?v=2"></iframe>`,null,true)
   const frame=$('iframe',modal)
   googleFrame=frame
+  frame.dataset.purpose=purpose
+  frame.dataset.report=id
+  frame.dataset.rev=session.changes[id]?.rev||''
   frame.onload=()=>{
-    if(googleFrame!==frame) return
-    frame.contentWindow.postMessage(pick?{...config,token:googleSession.token}:{client:config.client},location.origin)
+    if(googleFrame===frame&&googleSession?.active) frame.contentWindow.postMessage({...config,file,token:googleSession.token},location.origin)
   }
 }
 window.addEventListener('message',async event=>{
   if(!session||!googleFrame||event.source!==googleFrame.contentWindow||event.origin!==location.origin) return
   const message=event.data
-  const picking=googleFrame.classList.contains('chooseFile')
+  const {purpose,report,rev}=googleFrame.dataset
   googleFrame=null
+  if(purpose==='diet'||report){
+    closeModal()
+    if(message?.error) return notice(String(message.error))
+    if(!googleSession?.active) return googlePanel()
+    if(purpose==='diet'&&message?.selected===source.diet.file) return loadGoogleDiet(false)
+    if(purpose==='coach'&&report&&rev&&message?.selected===source.google.file&&session.changes[report]?.rev===rev)
+      return syncToGoogle(report,true,false)
+    return notice('Sélection non confirmée. Aucune modification envoyée.')
+  }
   if(message?.error) {googleMessage=String(message.error);return googlePanel()}
-  if(picking&&googleSession?.active&&message?.selected===source.google.file) {
+  if(purpose==='coach'&&googleSession?.active&&message?.selected===source.google.file) {
     const g=googleSession
     googleMessage='Vérification des droits…'
     googlePanel()
@@ -836,18 +880,7 @@ window.addEventListener('message',async event=>{
     }
     return
   }
-  if(!picking&&typeof message?.token==='string'&&message.token&&Number.isFinite(message.lifetime)&&message.lifetime>30) {
-    disconnectGoogle()
-    const lifetime=Math.min(3600,message.lifetime)
-    googleSession=new GoogleSession(source.google,message.token,lifetime)
-    expiryTimer=setTimeout(()=>{
-      if(!session) return
-      disconnectGoogle()
-      googleMessage='Accès Google expiré. Reconnecte-toi pour reprendre les envois.'
-      if($('#googleInfo')||googleFrame) googlePanel()
-      refreshStatus()
-    },1000*(lifetime-30))
-  } else googleMessage='Connexion non confirmée. Réessaie.'
+  googleMessage='Sélection du fichier non confirmée.'
   googlePanel()
 })
 function toggleSheets(){
@@ -857,7 +890,7 @@ function toggleSheets(){
   googleMessage=''
   googlePanel()
 }
-async function syncToGoogle(id,sheet,drive){
+async function syncToGoogle(id,sheet,drive,select=false){
   const g=googleSession,ref=session
   if(!g?.active) return googlePanel()
   const snapshot=ref.snapshot
@@ -882,6 +915,12 @@ async function syncToGoogle(id,sheet,drive){
         results.push(msg)
       }catch(err){
         if(g!==googleSession) return
+        if(select&&err.needsSelection&&view==='logs'&&!modal.open&&ref.changes[id]?.rev===entry.rev){
+          mark('Sur cet appareil')
+          googleMessage='Classeur non associé. Le bilan reste enregistré sur ton appareil.'
+          refreshStatus()
+          return openGoogleFrame('coach',id)
+        }
         mark('Envoi non confirmé')
         results.push(err.message)
       }
@@ -939,7 +978,7 @@ function exportPanel() {
 function exchange() {
   dialog('Échanges',`<p>${esc(googleStatus())}</p>
     ${btn('google',googleLabel(),'transfer')}
-    <h3>Envoyer mes modifications</h3><p>Télécharge la sauvegarde chiffrée et envoie-la en privé. Le destinataire l’ouvre avec son propre code.</p>
+    <h3>Envoyer mes modifications</h3><p>Télécharge la sauvegarde chiffrée et envoie-la en privé. L’autre membre peut l’importer depuis son compte Google.</p>
     ${btn('send','Exporter un fichier .tempo','down','primary')}
     <h3>Recevoir une mise à jour</h3><p>Choisis le fichier .tempo reçu pour vérifier les changements avant de les intégrer.</p>
     ${btn('receive','Importer un fichier .tempo','file')}
@@ -955,7 +994,7 @@ $('#file').onchange=async e=>{
 async function reviewImport(body){
   const token=epoch
   try {
-    const incoming=await readChanges(session.key,await body)
+    const incoming=await restore(session,await body)
     if(epoch!==token) return
     const here=session.changes
     const {additions,conflicts}=compare(here,incoming)
@@ -985,9 +1024,11 @@ document.addEventListener('click',async e=>{
   const button=e.target.closest('button[data-a]')
   if(!button) return
   const {a,id}=button.dataset
-  if(a==='eye') return showKey($('#code').type==='password')
-  if(a==='keyfile') return $('#keyfile').click()
-  if(!session) return
+  if(!session) {
+    if(a==='retry') showLogin()
+    if(a==='close'){closeModal();showLogin()}
+    return
+  }
   const token=epoch
   while(activeSave) await activeSave.promise
   if(token!==epoch) return
@@ -1029,13 +1070,12 @@ document.addEventListener('click',async e=>{
     case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>La session se verrouille après 30 minutes d’inactivité. La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
     case 'export':return exportPanel()
     case 'dietimport':return $('#dietFile').click()
+    case 'dietgoogle':return loadGoogleDiet()
     case 'dietcopy':if(dietCopy) download(unpack(dietCopy.workbook),'Tempo-diete.xlsx');return
     case 'diettab':dietTab=Number(id);render();return
     case 'exchange':return exchange()
     case 'google':return googlePanel()
-    case 'setupgoogle':return setupGoogle()
-    case 'authorize':return openGoogleFrame(false)
-    case 'pickfile':return openGoogleFrame(true)
+    case 'pickfile':return openGoogleFrame()
     case 'enableSheets':return toggleSheets()
     case 'enableDrive':{
       if(!googleSession?.active) return googlePanel()
@@ -1043,7 +1083,7 @@ document.addEventListener('click',async e=>{
       googleMessage=''
       return googlePanel()
     }
-    case 'disconnect':disconnectGoogle();return googlePanel()
+    case 'disconnect':return lock()
     case 'backup':return syncToGoogle('',false,true)
     case 'restore':return restoreDrive()
     case 'openCopy':return reviewImport(googleSession.download(id))
@@ -1073,8 +1113,7 @@ document.addEventListener('click',async e=>{
       return
     }
     case 'sendlog':{
-      if(!googleSession?.active||googleSession.access!=='edit') return googlePanel()
-      return syncToGoogle(id,true,false)
+      return syncToGoogle(id,true,false,true)
     }
     case 'receive':return $('#file').click()
     case 'send':{

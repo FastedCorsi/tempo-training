@@ -31,19 +31,19 @@ async function authorize(client) {
     try{provider.requestAccessToken()}catch{send({error:'Impossible d’ouvrir Google.'})}
   }
 }
-async function choose({client,picker,file,token}) {
+async function choose({client,picker,file,token,access}) {
   await load('https://apis.google.com/js/api.js')
   await new Promise((callback,onerror)=>gapi.load('picker',{callback,onerror,timeout:15000,ontimeout:onerror}))
   const api=google.picker
-  const view=new api.DocsView(api.ViewId.SPREADSHEETS).setFileIds(file)
+  const view=new api.DocsView(access?api.ViewId.DOCS:api.ViewId.SPREADSHEETS).setFileIds(file)
   const dialog=new api.PickerBuilder()
     .setOAuthToken(token).setAppId(client.split('-')[0]).setDeveloperKey(picker)
-    .setOrigin(location.origin).setLocale('fr').setTitle('Choisir le classeur du coach')
+    .setOrigin(location.origin).setLocale('fr').setTitle(access?'Autoriser le fichier privé Tempo':'Choisir le classeur du coach')
     .enableFeature(api.Feature.NAV_HIDDEN).addView(view)
     .setCallback(result=>{
       if(result.action===api.Action.CANCEL) send({error:'Sélection annulée.'})
       if(result.action===api.Action.PICKED) send(result.docs?.length===1&&result.docs[0].id===file
-        ?{selected:file}:{error:'Ce fichier ne correspond pas au classeur du coach.'})
+        ?{selected:file}:{error:'Ce fichier ne correspond pas à la demande.'})
     }).build()
   dialog.setVisible(true)
 }

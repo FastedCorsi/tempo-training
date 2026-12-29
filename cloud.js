@@ -80,9 +80,10 @@ export class GoogleSession {
         signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})
       if(result.status===401) {this.close();fail(expired)}
       if(result.status===403) fail('Accès refusé par Google. Vérifie les droits du compte et les API du projet.')
-      if(result.status===404) fail('Fichier introuvable pour ce compte. Vérifie le partage.')
+      if(result.status===404) throw Object.assign(new Error('Fichier introuvable pour ce compte. Vérifie le partage.'),{status:404})
       if(result.status===429) fail('Google est occupé. Réessaie dans un instant.')
       if(!result.ok) fail('Google n’a pas confirmé l’opération. Vérifie le fichier avant de réessayer.')
+      if(plain==='xlsx') return await result.blob()
       return plain?await result.text():await result.json()
     } catch(err) {
       if(err instanceof TypeError||err instanceof SyntaxError||controller.signal.aborted) fail(failure)
@@ -91,6 +92,22 @@ export class GoogleSession {
       clearTimeout(timer)
       this.controller.signal.removeEventListener('abort',stop)
     }
+  }
+  async memberId(){
+    const profile=await this.request('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)')
+    if(!profile.user?.permissionId) fail('Compte Google non reconnu.')
+    return profile.user.permissionId
+  }
+  async dietWorkbook(fileId){
+    if(!/^[\w-]{25,100}$/.test(fileId)||fileId===this.file) fail('Classeur de diète incorrect.')
+    const type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    const base=drive+'/'+fileId
+    const info=await this.request(base+'?supportsAllDrives=true&fields=id,mimeType,trashed,capabilities(canDownload)')
+    if(info.id!==fileId||info.trashed||![mime,type].includes(info.mimeType)) fail('Classeur de diète introuvable.')
+    if(info.capabilities?.canDownload===false) fail('Le téléchargement de cette diète est désactivé.')
+    const url=info.mimeType===mime?base+'/export?mimeType='+encodeURIComponent(type):base+'?alt=media&supportsAllDrives=true'
+    const blob=await this.request(url,undefined,undefined,'xlsx')
+    return new File([blob],'Diete.xlsx',{type})
   }
   async checkAccess(){
     const file=await this.request(drive+'/'+this.file+'?supportsAllDrives=true&fields=id,mimeType,trashed,capabilities(canEdit)')
@@ -128,7 +145,10 @@ export class GoogleSession {
     const {syncId,fields}=entry.value
     const after=sheetRow(fields)
     const hash=await digest(after)
-    await this.checkAccess()
+    try {await this.checkAccess()} catch(err) {
+      if(err.status===404) err.needsSelection=true
+      throw err
+    }
     const {base,sheetId,row,markers}=await this.readSheet(source)
     const linked=markers.filter(m=>m.id===syncId)
     if(linked.length>1) fail(conflict)

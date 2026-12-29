@@ -1,5 +1,5 @@
 import {zipSync,unzipSync,strFromU8,strToU8} from './assets/fflate.js'
-import {unpack} from './vault.js'
+import {unpack} from './vault.js?v=2'
 
 const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export function download(bytes,name,type=mime) {
