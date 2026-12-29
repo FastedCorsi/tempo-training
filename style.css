@@ -324,9 +324,29 @@ dialog #toast{bottom:20%;width:min(380px,85vw)}
 .workbar progress::-webkit-progress-value{background:var(--lime)}
 .workbar progress::-moz-progress-bar{background:var(--lime)}
 .workbar .primary{margin-left:auto}
+.restHeading>div{min-width:0}
+.restHeading .primary{flex-shrink:0}
+.restPlan,#restStatus{display:block;overflow-wrap:anywhere}
+.restPlan{font-weight:550;font-size:.95rem;color:#e3e7df}
+#restStatus,.resume [data-rest-label]{color:var(--lime);font-variant-numeric:tabular-nums}
+#restStatus:empty{display:none}
+#restPanel{display:flex;align-items:center;gap:8px;margin-top:12px}
+.restButton{flex:1;min-width:0;border-radius:11px;background:#282c25;border:1px solid #444d38;color:var(--lime);height:46px;font-size:1.04rem;gap:6px;font-variant-numeric:tabular-nums}
+.restButton svg{width:17px;height:17px}
+.restButton:active{background:var(--lime);color:var(--bg)}
+.restButton:is([data-rest=sound],[data-rest=stop]){flex:0 0 44px;color:#c5cac0;background:#252725;border-color:#393c37}
+.restButton:is([data-rest=sound],[data-rest=stop]) svg{width:20px;height:20px}
+.restButton[data-rest=sound][aria-pressed=true]{color:var(--lime)}
+.restTime{display:flex;align-items:center;gap:12px;flex:1;font-size:1.9rem;letter-spacing:-.04em;font-weight:650;font-variant-numeric:tabular-nums;color:var(--lime)}
+.restTime svg{width:42px;height:42px;transform:rotate(-90deg);fill:none;stroke:#41473d;stroke-width:3}
+.restArc{stroke:currentColor;stroke-linecap:round}
+#restPanel[data-state="paused"] .restTime{color:#ffd69c}
+.workbar:has([data-state="done"]){border-color:#a7cd3f}
+.customRest{display:flex;gap:8px;align-items:center}
+.customRest input{width:84px;font-size:16px;padding:8px;height:44px}
 .workHelp,.coachNote{font-size:.91rem;margin:14px 0}
 .coachNote{color:#e4e6dc;border-left:2px solid #77814f;padding:0 14px}
-.trackMove{margin-top:13px;scroll-margin-top:185px}
+.trackMove{margin-top:13px;scroll-margin-top:245px}
 .moveHeading{display:flex;align-items:center;gap:14px;padding:10px 20px 10px 12px}
 .expand{display:flex;justify-content:space-between;flex:1;min-width:0;text-align:left;padding-block:10px}
 .expand strong{font-size:1.06rem;font-weight:640;overflow-wrap:anywhere}
@@ -348,7 +368,7 @@ dialog #toast{bottom:20%;width:min(380px,85vw)}
 .setRow.skipped label,.setRow.skipped b{opacity:.5;text-decoration:line-through}
 .setRow b{font-size:.9rem;font-weight:550;align-self:end;color:var(--lime);padding-bottom:13px}
 .setRow label{font-size:.8rem;color:var(--mute)}
-.setRow input{font-size:16px;scroll-margin:185px 0 100px;color:var(--ink);font-variant-numeric:tabular-nums}
+.setRow input{font-size:16px;scroll-margin:245px 0 100px;color:var(--ink);font-variant-numeric:tabular-nums}
 .setRow input[aria-invalid=true]{border-color:#f8a77c}
 .sets .plain{font-size:.85rem;color:#c5cabf}
 .endRun{display:flex;justify-content:center;margin-top:25px}
@@ -372,6 +392,15 @@ dialog .body #pickResult{white-space:nowrap;text-overflow:ellipsis}
   .workbar .sub{font-size:.8rem}
   .workbar .sub svg{display:none}
   .workbar .primary{font-size:.84rem;padding:0 12px;min-height:42px;gap:5px;flex-shrink:0}
+  .restPlan{font-size:.86rem}
+  .restHeading{gap:6px}
+  #restPanel{gap:6px;margin-top:10px}
+  .restButton{font-size:.93rem;gap:4px;height:44px}
+  .restTime{font-size:1.46rem;gap:6px}
+  .restTime svg{width:32px;height:32px}
+  .restButton:is([data-rest=resume],[data-rest=pause]) svg{display:none}
+  .training .setRow input{scroll-margin-top:215px}
+  .training .trackMove{scroll-margin-top:215px}
   .workbar progress{margin:10px 0 13px}
   .moveHeading{padding:5px 13px 5px 6px;gap:7px}
   .expand{gap:4px}
@@ -382,6 +411,12 @@ dialog .body #pickResult{white-space:nowrap;text-overflow:ellipsis}
   .setRow .icon{width:36px;margin-bottom:2px}
   .setRow input{padding:11px 10px}
   .sets .plain{font-size:.79rem;gap:4px}
+}
+@media(max-width:365px){
+  .restHeading .primary{padding:0 9px}
+  .restHeading .primary svg,.restTime svg,.restButton:not([data-rest=sound],[data-rest=stop]) svg{display:none}
+  .customRest{font-size:.79rem;gap:5px}
+  .customRest input{width:64px}
 }
 @media(max-height:550px){.training .workbar{position:static}}
 .gSummary,.gRow,.gBottom{display:flex;align-items:center;justify-content:space-between;gap:14px}

@@ -1,6 +1,7 @@
 import {configuration,unlock,save,revision,seal,restore,compare,unpack} from './vault.js?v=2'
 import {download,buildExcel,reportWorkbook} from './excel.js?v=4'
 import {mountStats} from './stats.js?v=4'
+import {refreshRecovery,resetRecovery,restAction,restLabel} from './recovery.js?v=5'
 import {GoogleSession} from './cloud.js?v=2'
 import {savedDiet,importDiet,sheetTable} from './diet.js?v=2'
 
@@ -85,6 +86,7 @@ function lock(){
   disconnectGoogle()
   activeSave=null
   clearInterval(clockTimer)
+  resetRecovery()
   closeModal()
   session=source=db=null
   current=''
@@ -105,7 +107,10 @@ function activity(){
 for(const name of ['pointerdown','keydown','scroll']) document.addEventListener(name,activity,{capture:true,passive:true})
 setInterval(()=>{if(session&&Date.now()>expire) lock()},5000)
 window.addEventListener('pagehide',()=>{if(session||pendingAccount) lock()})
-document.addEventListener('visibilitychange',()=>{if(session&&Date.now()>expire) lock()})
+document.addEventListener('visibilitychange',()=>{
+  if(session&&Date.now()>expire) lock()
+  else if(session&&!document.hidden) showElapsed()
+})
 window.addEventListener('storage',e=>{if(session&&(e.key===session.store||!e.key)){lock();notice('Carnet mis à jour dans un autre onglet. Rouvre-le pour continuer.')}})
 
 let envelope,pendingAccount,loginFrame,loginTimer
@@ -242,7 +247,8 @@ function render(){
     <footer class="inner"><span>${icon('shield')}${session.role==='coach'?'Coach':'Athlète'} · Données chiffrées sur cet appareil</span>
       <div>${btn('exchange','Échanges','transfer','plain')}${btn('help','Mode d’emploi','help','plain')}</div>
     </footer>`
-  if(view==='training'&&$('#elapsed')) clockTimer=setInterval(showElapsed,1000)
+  showElapsed()
+  if(view==='training'||db.training.some(run=>run.recovery?.end>Date.now())) clockTimer=setInterval(showElapsed,500)
   if(view==='stats') mountStats($('#stats'),db.logs,today(),esc)
 }
 const heading=(title,actions='',kicker='')=>`<div class="heading"><div>${kicker?`<div class="eyebrow">${esc(kicker)}</div>`:''}<h1>${esc(title)}</h1></div><div class="actions">${actions}</div></div>`
@@ -542,11 +548,22 @@ function clockText(run) {
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(number).join(':')
 }
 function showElapsed() {
+  const run=view==='training'?running(current):null
   const timer=$('#elapsed')
-  if(timer && !modal.open) timer.textContent=clockText(running(current))
+  if(timer&&run&&!modal.open){
+    const elapsedText=clockText(run)
+    if(timer.textContent!==elapsedText) timer.textContent=elapsedText
+  }
+  refreshRecovery(db.training,run)
+  for(const badge of $$('[data-rest-label]')){
+    const item=db.training.find(t=>t.id===badge.dataset.restLabel)
+    const text=restLabel(item)
+    if(badge.textContent!==text) badge.textContent=text
+  }
+  if(!run&&!db.training.some(item=>item.recovery?.end>Date.now())) clearInterval(clockTimer)
 }
 function resumeBar(){
-  return db.training.map(run=>`<aside class="resume panel"><div>${icon('timer')}<b>${esc(run.title)} en cours</b><span>${doneCount(run)}/${run.moves.length} exercices</span></div>${btn('resume','Reprendre','arrow','secondary',run.planId)}</aside>`).join('')
+  return db.training.map(run=>`<aside class="resume panel"><div>${icon('timer')}<b>${esc(run.title)} en cours</b><span>${doneCount(run)}/${run.moves.length} exercices</span>${run.recovery?`<span data-rest-label="${esc(run.id)}"></span>`:''}</div>${btn('resume','Reprendre','arrow','secondary',run.planId)}</aside>`).join('')
 }
 async function startTraining(id,button){
   const existing=running(id)
@@ -600,9 +617,13 @@ function trainingView(){
     <div class="workbar panel">
       <div class="row"><strong id="counter">${doneCount(run)} / ${run.moves.length} exercices</strong><small id="autosave" role="status">Enregistré sur cet appareil</small></div>
       <progress id="workProgress" value="${doneCount(run)}" max="${run.moves.length}"></progress>
-      <div class="row">${run.rest?`<span class="sub">${icon('timer')} Repos ${spaced(run.rest)}</span>`:''}${btn('finish','Terminer la séance','check','primary',run.planId)}</div>
+      <div class="row restHeading"><div>
+        <span class="restPlan">${run.rest?'Repos · '+spaced(run.rest):'Minuteur de repos'}</span>
+        <strong id="restStatus" role="status"></strong>
+      </div>${btn('finish','Terminer la séance','check','primary',run.planId)}</div>
+      <div id="restPanel" role="group" aria-label="Minuteur de récupération"></div>
     </div>
-    <p class="workHelp">Coche l’exercice pour valider les valeurs prévues. Modifie les écarts, précise les fourchettes et utilise la croix pour ignorer une série.</p>
+    <p class="workHelp">Après chaque série, touche une durée pour lancer le repos. Coche l’exercice pour valider les valeurs prévues. Modifie les écarts et utilise la croix pour ignorer une série.</p>
     ${run.note?`<p class="coachNote">${esc(run.note.replace(/\s+/g,' '))}</p>`:''}
     ${run.moves.map((m,i)=>exerciseCard(m,i,i===index)).join('')}
     <div class="endRun">${btn('discard','Abandonner la saisie','trash','plain',run.planId)}</div>
@@ -1090,6 +1111,9 @@ document.addEventListener('input',e=>{
   $('#none').hidden=!!$('.fiche:not([hidden])')
 })
 document.addEventListener('click',async e=>{
+  const restButton=e.target.closest('button[data-rest]')
+  if(restButton&&session&&view==='training'&&!modal.open)
+    return restAction(restButton,running(current),saveTraining,notice)
   const button=e.target.closest('button[data-a]')
   if(!button) return
   const {a,id}=button.dataset
