@@ -1,5 +1,6 @@
 import {configuration,unlock,save,revision,seal,restore,compare,unpack} from './vault.js?v=2'
-import {download,buildExcel} from './excel.js?v=2'
+import {download,buildExcel,reportWorkbook} from './excel.js?v=4'
+import {mountStats} from './stats.js?v=4'
 import {GoogleSession} from './cloud.js?v=2'
 import {savedDiet,importDiet,sheetTable} from './diet.js?v=2'
 
@@ -15,6 +16,8 @@ const paths={
   home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   plan:'M2 10v4m3-8v12m3-14v16M8 12h8m0-8v16m3-14v12m3-8v4',
   logs:'M2 13h5l3-9 4 16 3-10 2 3h3',
+  stats:'M3 3v18h18M6 15l5-6 4 3 6-8M16 4h5v5',
+  send:'M21 3 3 10l7 3 3 8 8-18ZM10 13 21 3',
   library:'M3 4v16M7 4v16m4-16v16m4-16 5 16',
   profile:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
   settings:'M3 6h7m4 0h7m-18 6h12m4 0h2M3 18h2m4 0h12M14 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0m5 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
@@ -40,7 +43,7 @@ const clean=s=>String(s||'').trim().normalize('NFD').replace(/\p{Diacritic}/gu,'
 const join=(...items)=>items.filter(Boolean).map(esc).join(' · ')
 const btn=(a,label,symbol='',cl='secondary',id='')=>`<button type="button" class="${cl}" data-a="${a}" data-id="${esc(id)}">${symbol?icon(symbol):''}${esc(label)}</button>`
 const tool=(a,label,symbol,id='')=>`<button type="button" class="icon" title="${esc(label)}" aria-label="${esc(label)}" data-a="${a}" data-id="${esc(id)}">${icon(symbol)}</button>`
-const nav=(page,label)=>`<button type="button" class="navlink" data-a="page" data-id="${page}" ${view===page||['session','training'].includes(view)&&page==='plan'?'aria-current="page"':''}>${icon(page)}${label}</button>`
+const nav=(page,label,short='')=>`<button type="button" class="navlink" aria-label="${label}" data-a="page" data-id="${page}" ${view===page||['session','training'].includes(view)&&page==='plan'?'aria-current="page"':''}>${icon(page)}${short?`<span class="longNav">${label}</span><span class="shortNav">${short}</span>`:label}</button>`
 let session,source,db,view='home',current='',returnPage='home',toastTimer,expire=0,epoch=0
 let onSubmit=null
 let googleSession=null,googleFrame=null,googleMessage='',expiryTimer
@@ -229,10 +232,10 @@ function go(next,id='',stay=false) {
 }
 function render(){
   clearInterval(clockTimer)
-  const pages={home,plan,logs,diet,profile,library,session:detail,settings,training:trainingView}
+  const pages={home,plan,logs,stats,diet,profile,library,session:detail,settings,training:trainingView}
   app.innerHTML=`<header><div class="head inner">
     <button class="brand" data-a="page" data-id="home" aria-label="Tempo, accueil"><img src="assets/tempo.svg" alt="">TEMPO</button>
-    <nav>${nav('home','Accueil')}${nav('plan','Programme')}${nav('logs','Suivi')}${nav('diet','Diète')}${nav('library','Exercices')}${nav('profile','Profil')}</nav>
+    <nav>${nav('home','Accueil')}${nav('plan','Programme','Plan')}${nav('logs','Suivi')}${nav('stats','Stats')}${nav('diet','Diète')}${nav('library','Exercices','Exos')}${nav('profile','Profil')}</nav>
     <div class="headtools">${btn('export','Excel','down','secondary small')}${tool('exchange','Échanges','transfer')}${tool('page','Paramètres','settings','settings')}${tool('lock','Verrouiller le carnet','lock')}</div>
     </div></header>
     <main class="inner content">${view==='training'?'':resumeBar()}${pages[view]()}</main>
@@ -240,6 +243,7 @@ function render(){
       <div>${btn('exchange','Échanges','transfer','plain')}${btn('help','Mode d’emploi','help','plain')}</div>
     </footer>`
   if(view==='training'&&$('#elapsed')) clockTimer=setInterval(showElapsed,1000)
+  if(view==='stats') mountStats($('#stats'),db.logs,today(),esc)
 }
 const heading=(title,actions='',kicker='')=>`<div class="heading"><div>${kicker?`<div class="eyebrow">${esc(kicker)}</div>`:''}<h1>${esc(title)}</h1></div><div class="actions">${actions}</div></div>`
 const empty=(title,text,action='')=>`<div class="empty panel">${icon('plan')}<h3>${title}</h3><p>${text}</p>${action}</div>`
@@ -269,7 +273,7 @@ function home(){
       <button class="primary" data-a="open" data-id="${next.id}">Voir la séance ${icon('arrow')}</button>
       </section>`:empty('Programme vide','Ajoute ta première séance.',btn('editplan','Ajouter','plus'))}
       <section class="panel progress">
-      <div class="row"><h2>Progression</h2>${tool('page','Suivi des séances','next','logs')}</div>
+      <div class="row"><h2>Progression</h2>${btn('page','Stats','stats','link','stats')}</div>
       <div class="meter"><div class="ring"><svg viewBox="0 0 110 110" aria-hidden="true"><circle cx="55" cy="55" r="48"/><circle cx="55" cy="55" r="48" pathLength="100" stroke-dasharray="${Math.min(rate,100)} 100"/></svg><strong>${rate}<small>%</small></strong></div>
         <div><b>${complete.length} <span>/ ${planned.length}</span></b><p>Séances réalisées</p></div></div>
       <div class="line"><span>Dernière séance</span><b>${complete.length?compact(complete[0].fields[0]):'Aucune'}</b></div>
@@ -305,17 +309,21 @@ function detail(){
     <section class="panel table"><table><thead><tr><th>N°</th><th>Exercice</th><th>Séries</th><th>Répétitions</th><th>Charge</th><th>Tempo</th></tr></thead><tbody>${rows.join('')}</tbody></table></section>
     <details class="panel padded"><summary>Charge, RPE et RIR</summary>${source.tips.slice(0,3).map(t=>`<p>${esc(t)}</p>`).join('')}</details>`
 }
+function stats(){
+  return heading('Stats',btn('page','Suivi','logs','secondary small','logs'),'Ma progression')+'<div id="stats"></div>'
+}
 function logs(){
   const entries=orderedLogs()
   const level=entries.filter(l=>l.fields[1]==='Réalisée')
-  return heading('Suivi',btn('log','Saisir une séance','plus','primary'),'Journal d’entraînement')+
+  const send=entries.length?btn('pickreports','Envoyer','send','primary'):''
+  return heading('Suivi',send+btn('log','Saisir une séance','plus',send?'secondary':'primary'),'Journal d’entraînement')+
     `<aside class="panel gSummary"><div><h3>Google Sheets</h3><p id="gStatus">${esc(googleStatus())}</p></div>${btn('google',googleLabel(),'transfer','secondary small')}</aside>`+
     (!entries.length?empty('Aucune séance terminée','Ouvre une séance du programme pour démarrer le suivi ou saisis ta séance manuellement.',btn('page','Voir le programme','plan','secondary','plan')):
     `<div class="meta totals"><span>${icon('check')}${level.length} réalisée(s)</span><span>${icon('timer')}${level.some(l=>l.fields[3]!=='')?level.reduce((total,l)=>total+Number(l.fields[3]),0)+' min':'Durée non renseignée'}</span></div>`+
     entries.map(({id,fields:f})=>`<article class="panel padded log"><div class="row"><div><span class="eyebrow">${join(compact(f[0]),f[1])}</span><h2>${esc(f[2])}</h2></div>${tool('editlog','Modifier le suivi','edit',id)}</div>
       <dl class="stats">${f.map((val,i)=>i>=3&&val!==''?pair(source.logLabels[i],val):'').join('')}</dl>
-      ${session.changes[id]?.value?.kind==='log'?`<div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>
-        <div class="reportActions">${btn('sharelog','Partager le bilan','arrow','secondary small',id)}${btn('sendlog','Envoyer à Sheets','transfer','plain',id)}</div></div>`:''}</article>`).join(''))
+      <div class="gRow"><span data-sent="${esc(id)}">${esc(logState(id))}</span>
+        <div class="reportActions">${btn('sharelog','Envoyer au coach','send','primary small',id)}${session.changes[id]?.value?.kind==='log'?btn('sendlog','Envoyer à Sheets','transfer','plain',id):''}</div></div></article>`).join(''))
 }
 const pair=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${pretty(value)}</dd></div>`
 let dietCopy=null,dietTab=0,dietLoading=false,dietFailed=false
@@ -416,13 +424,14 @@ function settings(){
     `<div class="cards">${db.refs.map((list,i)=>`<section class="panel padded"><h2>${esc(source.refNames[i])}</h2><ul>${list.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></section>`).join('')}</div>`
 }
 
-function dialog(title,content,submitAction=null,wide=false,actions='') {
+function dialog(title,content,submitAction=null,wide=false,actions='',shareOnSave=false) {
   document.body.append($('#toast'))
   $('#toast').hidden=true
   modal.className=wide?'wide':''
   modal.innerHTML=`<form id="edit" autocomplete="off"><div class="row modalhead"><h2 id="modal-heading">${esc(title)}</h2>${tool('close','Fermer','close')}</div>
     <div class="body">${content}<p role="alert" id="issue"></p></div>
-    ${submitAction?`<div class="bar">${actions}${btn('close','Annuler')}<button class="primary">Enregistrer</button></div>`:''}</form>`
+    ${submitAction?`<div class="bar">${actions}${shareOnSave?'':btn('close','Annuler')}<button class="primary">Enregistrer</button>
+      ${shareOnSave?'<button type="submit" class="secondary" name="shareAfterSave">Enregistrer et envoyer</button>':''}</div>`:''}</form>`
   onSubmit=submitAction
   if(!modal.open) modal.showModal()
   modal.scrollTop=0
@@ -437,7 +446,7 @@ modal.addEventListener('submit',async e=>{
   if(button.disabled) return
   button.disabled=true
   try {
-    await submit(new FormData(form))
+    await submit(new FormData(form),e.submitter?.name==='shareAfterSave')
   } catch(err){
     const issue=$('#issue',form)
     const msg=err.message==='stale'?'Le carnet a changé. Rouvre-le avant de réessayer.':'Impossible d’enregistrer. Vérifie l’espace disponible sur cet appareil.'
@@ -753,8 +762,9 @@ function editLog(id,planId,finish=null) {
     grid(menu+fields.join(''))
   const sharing=googleSession?.active&&(googleSession.autoSheet||googleSession.autoDrive)
   const message=sharing?`<p class="sharing">À l’enregistrement · ${autoLabel()}</p>`:''
+  const canShare=(finish||!record)&&!googleSession?.autoSheet
   dialog(finish?'Bilan de la séance':record?'Modifier le suivi':'Saisir une séance',content+`<p>${esc(source.tips[3])}</p>`+message,
-    async form=>{
+    async (form,shareAfterSave)=>{
       const link=finish?planId:val(form,'planId')
       if(!finish&&running(link)) return $('#issue').textContent='Cette séance est en cours. Reprends-la pour enregistrer son bilan.'
       if(link&&db.logs.some(l=>l.planId===link&&l.id!==record?.id)) return $('#issue').textContent='Cette séance a déjà un suivi. Modifie-le dans le journal ou choisis « Hors programme ».'
@@ -773,9 +783,16 @@ function editLog(id,planId,finish=null) {
         await commit({...changes,[record.id]:revision(null,changes[record.id]),[logId]:revision(value,changes[logId],changes[record.id])})
       } else await update(logId,value)
       if(token!==epoch) return
+      if(finish||!record) {
+        if(view!=='logs') go('logs')
+        const row=$$('[data-sent]').find(item=>item.dataset.sent===logId)?.closest('.log')
+        row?.classList.add('justSaved')
+        row?.scrollIntoView({block:'nearest'})
+      }
       if(sharing&&account===googleSession) syncToGoogle(logId,account.autoSheet,account.autoDrive)
       else if(account&&!account.active) notice('Bilan local enregistré. Reconnecte Google pour l’envoyer.')
-    },true,finish?'':del(record?.id))
+      if(shareAfterSave) shareReport(logId)
+    },true,finish?'':del(record?.id),canShare)
   if(finish){
     const pick=$('#pickResult')
     if(pick){
@@ -798,7 +815,7 @@ const autoLabel=()=>[googleSession.autoSheet?'Envoi au coach':'',googleSession.a
 function googleStatus(){
   if(googleMessage) return googleMessage
   if(!googleSession?.active) return 'Les bilans restent sur cet appareil jusqu’à leur envoi.'
-  if(googleSession.access==='read') return 'Lecture seule. Le rôle Éditeur est nécessaire pour envoyer un bilan.'
+  if(googleSession.access==='read') return 'Classeur en lecture seule. Utilise « Envoyer au coach » pour partager tes bilans.'
   return autoLabel()?'À chaque bilan enregistré · '+autoLabel():'Compte connecté. Envoi manuel uniquement.'
 }
 function logState(id) {
@@ -930,7 +947,9 @@ async function syncToGoogle(id,sheet,drive,select=false){
           refreshStatus()
           return openGoogleFrame('coach',id)
         }
-        mark('Envoi non confirmé')
+        mark(g.access==='read'?'Sheets en lecture seule · Utilise « Envoyer au coach »':'Envoi non confirmé')
+        if(g.access==='read'&&select&&!modal.open&&view==='logs'&&ref.changes[id]?.rev===entry.rev)
+          shareReport(id,'Google Sheets est en lecture seule. Envoie ton bilan par message ou en fichier Excel.')
         results.push(err.message)
       }
     }
@@ -959,23 +978,64 @@ async function restoreDrive(){
       <div class="stack">${files.map(f=>btn('openCopy',new Date(f.createdTime).toLocaleString('fr-FR'),'down','secondary',f.id)).join('')}${btn('google','Retour','back','plain')}</div>`)
   }catch(err){if(element.isConnected) element.textContent=err.message}
 }
-function shareReport(id){
-  const entry=session.changes[id]
-  if(entry?.value?.kind!=='log') return
-  const fields=entry.value.fields
-  const lines=source.logLabels.map((label,i)=>{
+function pickReports(){
+  const entries=orderedLogs()
+  if(!entries.length) return
+  dialog('Envoyer mes séances',`<p>Coche les bilans à transmettre à ton coach.</p>
+    <div class="reportList">${entries.map(({id,fields:f})=>`<label>
+      <input type="checkbox" name="report" value="${esc(id)}">
+      <span><b>${esc(f[2])}</b><small>${join(compact(f[0]),f[1])}</small></span></label>`).join('')}</div>
+    <div class="reportBar">${btn('previewreports','Continuer','arrow','primary')}</div>`)
+  const next=$('[data-a=previewreports]',modal)
+  const refresh=()=>{
+    const count=$$('input[name=report]:checked',modal).length
+    next.disabled=!count
+    next.lastChild.textContent=count?'Continuer ('+count+')':'Continuer'
+  }
+  $('.reportList',modal).onchange=refresh
+  refresh()
+}
+function reportText(fields){
+  return source.logLabels.map((label,i)=>{
     const raw=fields[i]
     const value=i===0&&raw?compact(raw):[3,4,5,7,8,9].includes(i)?raw.replace('.',','):raw
     return label+' — '+(value||'—')
-  })
-  dialog('Partager le bilan',`<p>Seule cette séance sera partagée. Le texte inclut ton ressenti et tes séries. Vérifie le destinataire avant l’envoi.</p>
+  }).join('\n')
+}
+function shareReport(ids,warning=''){
+  const selected=new Set(Array.isArray(ids)?ids:[ids])
+  const records=orderedLogs().filter(log=>selected.has(log.id)).reverse()
+  if(!records.length||records.length!==selected.size) return notice('Vérifie les séances sélectionnées.')
+  const single=records.length===1,id=records[0].id
+  const title=single?records[0].fields[2]:records.length+' séances'
+  const preview=records.map(log=>reportText(log.fields)).join('\n\n──────────\n\n')
+  let file,canSendFile=false
+  try{
+    file=reportWorkbook(source.logLabels,records)
+    canSendFile=!!navigator.share&&!!navigator.canShare?.({files:[file]})
+  }catch{ /* Le texte reste disponible sans partage de fichier. */ }
+  dialog('Envoyer au coach',`${warning?`<p class="sendWarning">${esc(warning)}</p>`:''}
+    <div class="reportTitle"><b>${esc(title)}</b><small>${esc(compact(records[0].fields[0]))}${single?'':' – '+esc(compact(records.at(-1).fields[0]))}</small></div>
+    <p>Ces 12 champs incluent ton ressenti et le détail des séries renseignées. Vérifie le destinataire avant l’envoi.</p>
     <div class="stack">
-      ${navigator.share?btn('reportshare','Partager le texte','arrow','primary'):''}
-      ${btn('reportcopy','Copier le texte','file',navigator.share?'secondary':'primary')}
-      ${btn('reportfile','Exporter ce bilan (.tempo)','down','secondary',id)}
+      ${navigator.share?btn('reportshare','Envoyer par message','send','primary'):''}
+      ${canSendFile?btn('sendxlsx','Partager le fichier Excel','file','secondary'):''}
+      ${btn('reportcopy','Copier le texte','transfer',navigator.share?'secondary':'primary')}
+      ${file?btn('reportxlsx','Télécharger le bilan Excel','down','secondary'):''}
     </div>
-    <p>Le fichier .tempo est chiffré. Il contient uniquement ce bilan et s’ouvre dans Échanges.</p>
-    <label>Aperçu du texte<textarea id="reportText" readonly rows="8">${esc(lines.join('\n'))}</textarea></label>`)
+    <p>Seuls les bilans sélectionnés sont inclus. Ce partage ne modifie pas Google Sheets.</p>
+    <label>Aperçu du message<textarea id="reportText" readonly rows="7">${esc(preview)}</textarea></label>
+    ${single&&session.changes[id]?.value?.kind==='log'?btn('reportfile','Exporter ce bilan chiffré (.tempo)','down','plain',id):''}`)
+  if(file) $('[data-a=reportxlsx]',modal).onclick=()=>download(file,file.name)
+  if(canSendFile) $('[data-a=sendxlsx]',modal).onclick=()=>sendReport({files:[file]})
+}
+async function sendReport(payload){
+  const at=epoch
+  try{await navigator.share(payload)}
+  catch(error){
+    if(at===epoch&&error.name!=='AbortError'&&$('#reportText',modal))
+      $('#issue',modal).textContent='Partage indisponible. Copie le texte ou télécharge le bilan Excel pour le joindre à ton message.'
+  }
 }
 function exportPanel() {
   dialog('Télécharger en Excel',`<p>Les six onglets sont réunis dans un seul classeur Excel.</p>
@@ -1096,6 +1156,8 @@ document.addEventListener('click',async e=>{
     case 'backup':return syncToGoogle('',false,true)
     case 'restore':return restoreDrive()
     case 'openCopy':return reviewImport(googleSession.download(id))
+    case 'pickreports':return pickReports()
+    case 'previewreports':return shareReport($$('input[name=report]:checked',modal).map(el=>el.value))
     case 'sharelog':return shareReport(id)
     case 'reportcopy':{
       const field=$('#reportText',modal)
@@ -1107,11 +1169,7 @@ document.addEventListener('click',async e=>{
       }
       return
     }
-    case 'reportshare':{
-      try{await navigator.share({text:$('#reportText',modal).value})}
-      catch(err){if(token===epoch&&err.name!=='AbortError') notice('Partage indisponible. Utilise Copier le texte.')}
-      return
-    }
+    case 'reportshare':return sendReport({text:$('#reportText',modal).value})
     case 'reportfile':{
       const entry=session.changes[id]
       if(entry?.value?.kind!=='log') return

@@ -100,6 +100,61 @@ function removeUnusedStrings(files,docs,xml) {
 }
 const encode=doc=>strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'+new XMLSerializer().serializeToString(doc.documentElement))
 
+// Construire un classeur neuf pour que les onglets, commentaires et métadonnées
+// du classeur personnel ne puissent jamais accompagner les bilans sélectionnés.
+export function reportWorkbook(labels,records) {
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const pkg='http://schemas.openxmlformats.org/package/2006'
+  const files={}
+  const add=(name,body)=>{files[name]=strToU8('<?xml version="1.0" encoding="UTF-8"?>'+body)}
+  add('[Content_Types].xml',`<Types xmlns="${pkg}/content-types">
+    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="xml" ContentType="application/xml"/>
+    <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+    <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+    <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+    </Types>`)
+  add('_rels/.rels',`<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
+  add('xl/workbook.xml',`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="SUIVI SEANCES" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+  add('xl/_rels/workbook.xml.rels',`<Relationships xmlns="${pkg}/relationships">
+    <Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/>
+    <Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`)
+  add('xl/styles.xml',`<styleSheet xmlns="${ns}">
+    <numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>
+    <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFD1FF44"/><sz val="11"/><name val="Calibri"/></font></fonts>
+    <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF191B19"/></patternFill></fill></fills>
+    <borders count="1"><border/></borders>
+    <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+    <cellXfs count="4"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFill="1" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf xfId="0" numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf></cellXfs>
+    <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`)
+  const widths=[16,17,26,14,15,14,31,17,17,13,22,68]
+  const doc=new DOMParser().parseFromString(`<worksheet xmlns="${ns}">
+    <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+    <cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>
+    <sheetData/><autoFilter ref="A1:L${records.length+1}"/></worksheet>`,'application/xml')
+  const rows=doc.querySelector('sheetData')
+  for(const [i,values] of [labels,...records.map(record=>record.fields)].entries()){
+    const row=child(rows,'row')
+    row.setAttribute('r',i+1)
+    row.setAttribute('ht',i?24:38)
+    row.setAttribute('customHeight','1')
+    if(i) rowHeight(row,values,widths)
+    for(let j=0;j<12;j++){
+      const cell=child(row,'c')
+      cell.setAttribute('r',col(j)+(i+1))
+      const v=values[j]??''
+      put(cell,!i?v:j===0?serial(v):[3,4,5,7,8,9].includes(j)?numeric(v):v,!i?1:j===0?3:2)
+      row.append(cell)
+    }
+    rows.append(row)
+  }
+  files['xl/worksheets/sheet1.xml']=encode(doc)
+  return new File([zipSync(files,{level:6})],`Tempo-${records.length===1?'seance':'seances'}-${records[0].fields[0]}.xlsx`,{type:mime})
+}
+
 // Preserve the six original worksheets, comments, drawings, styles and relationships.
 export function buildExcel(source,{profile,refs,plans,logs,library}) {
   const files=unzipSync(unpack(source.workbook))
