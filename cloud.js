@@ -94,8 +94,10 @@ export class GoogleSession {
     }
   }
   async memberId(){
-    const profile=await this.request('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)')
+    const fields=this.remember?'permissionId,emailAddress':'permissionId'
+    const profile=await this.request('https://www.googleapis.com/drive/v3/about?fields=user('+fields+')')
     if(!profile.user?.permissionId) fail('Compte Google non reconnu.')
+    this.email=this.remember?profile.user.emailAddress:''
     return profile.user.permissionId
   }
   async dietWorkbook(fileId){

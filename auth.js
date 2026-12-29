@@ -11,11 +11,12 @@ function load(url) {
     document.head.append(script)
   })
 }
-async function authorize(client) {
+async function authorize(client,hint) {
   await load('https://accounts.google.com/gsi/client')
   const oauth=google.accounts.oauth2
   const provider=oauth.initTokenClient({
-    client_id:client,scope,include_granted_scopes:false,prompt:'select_account',
+    client_id:client,scope,include_granted_scopes:false,
+    ...(hint?{login_hint:hint,prompt:''}:{prompt:'select_account'}),
     callback:reply=>{
       if(!reply.error&&reply.access_token&&oauth.hasGrantedAllScopes(reply,scope))
         send({token:reply.access_token,lifetime:Number(reply.expires_in)})
@@ -52,7 +53,7 @@ async function start(event) {
   removeEventListener('message',start)
   try {
     if(event.data.token) await choose(event.data)
-    else await authorize(event.data.client)
+    else await authorize(event.data.client,event.data.hint)
   } catch {send({error:'Chargement de Google impossible. Vérifie ta connexion et les paramètres de Tempo.'})}
 }
 addEventListener('message',start)

@@ -2,8 +2,9 @@ import {configuration,unlock,save,revision,seal,restore,compare,unpack} from './
 import {download,buildExcel,reportWorkbook} from './excel.js?v=4'
 import {mountStats} from './stats.js?v=4'
 import {refreshRecovery,resetRecovery,restAction,restLabel} from './recovery.js?v=5'
-import {GoogleSession} from './cloud.js?v=2'
+import {GoogleSession} from './cloud.js?v=6'
 import {savedDiet,importDiet,sheetTable} from './diet.js?v=2'
+import {calendar,phases,prepareMove,target} from './programme.js?v=6'
 
 const $=(selector,root=document)=>root.querySelector(selector)
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
@@ -63,7 +64,14 @@ function model(changes) {
   const byKind=kind=>Object.entries(records).filter(([,v])=>v?.kind===kind).map(([id,v])=>({...v,id}))
   const training=byKind('training')
   const logs=byKind('log').concat(training.flatMap(run=>run.previous?[run.previous]:[]))
-  return {profile:records.profile.fields,refs:records.refs.lists,plans:byKind('plan'),library:byKind('exercise'),logs,training}
+  const asOf=today()
+  return {profile:records.profile.fields,refs:records.refs.lists,library:byKind('exercise'),logs,training,
+    asOf,...calendar(source.base,changes,byKind('plan'),asOf)}
+}
+function refreshCalendar(){
+  if(!db||db.asOf===today()) return
+  const {plans,activeWeek,asOf}=model(session.changes)
+  Object.assign(db,{plans,activeWeek,asOf})
 }
 const sortDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')
 const schedule=()=>db.plans.filter(p=>p.title).sort(sortDate)
@@ -99,23 +107,82 @@ function lock(){
   showLogin()
   window.scrollTo(0,0)
 }
+const idleDeadline=()=>session.remember?Infinity:Date.now()+30*60*1000
 function activity(){
   if(!session) return
   if(Date.now()>expire) return lock()
-  expire=Date.now()+30*60*1000
+  expire=idleDeadline()
 }
 for(const name of ['pointerdown','keydown','scroll']) document.addEventListener(name,activity,{capture:true,passive:true})
-setInterval(()=>{if(session&&Date.now()>expire) lock()},5000)
-window.addEventListener('pagehide',()=>{if(session||pendingAccount) lock()})
+setInterval(()=>{
+  if(session&&Date.now()>expire) lock()
+  else if(session&&!document.hidden&&!modal.open&&['home','plan'].includes(view)&&db.asOf!==today()) render()
+},5000)
+window.addEventListener('pagehide',event=>{
+  if(event.persisted&&session?.remember) return
+  if(session||pendingAccount) lock()
+})
+window.addEventListener('pageshow',event=>{
+  if(!event.persisted||!session) return
+  try{
+    if(session.snapshot!==localStorage.getItem(session.store)||!savedHint()) return lock()
+    showElapsed()
+  }catch{lock()}
+})
 document.addEventListener('visibilitychange',()=>{
   if(session&&Date.now()>expire) lock()
   else if(session&&!document.hidden) showElapsed()
 })
-window.addEventListener('storage',e=>{if(session&&(e.key===session.store||!e.key)){lock();notice('Carnet mis à jour dans un autre onglet. Rouvre-le pour continuer.')}})
+window.addEventListener('storage',e=>{
+  if(session&&(e.key===session.store||e.key===hintKey||!e.key)){
+    lock()
+    notice('Carnet ou compte modifié dans un autre onglet. Rouvre-le pour continuer.')
+  }
+})
 
 let envelope,pendingAccount,loginFrame,loginTimer
 const outputError=message=>$('#error').textContent=message
 const connection=$('#connection')
+const remember=$('#remember'),forget=$('#forget')
+const hintKey='tempo.google.hint.'+location.pathname.replace(/index\.html$/,'')
+const validEmail=value=>typeof value==='string'&&value.length<=254&&/^[^\s@]+@[^\s@]+$/.test(value)
+function savedHint(){
+  try{
+    const hint=localStorage.getItem(hintKey)
+    return validEmail(hint)?hint:''
+  }catch{return ''}
+}
+function forgetAccount(){
+  try{localStorage.removeItem(hintKey)}catch{return false}
+  return true
+}
+forget.onclick=()=>{
+  if(!forgetAccount()) return outputError('Impossible d’effacer cette adresse. Vérifie le stockage du navigateur.')
+  remember.checked=false
+  showLogin()
+}
+function loginOptions(){
+  const hint=savedHint()
+  $('#loginIntro').textContent=hint?'Compte mémorisé · '+hint.slice(0,1)+'•••@'+hint.split('@')[1]:
+    'Choisis ton compte Google pour retrouver ton programme et tes séances.'
+  $('#rememberLabel').hidden=!!hint
+  forget.hidden=!hint
+  if(hint) remember.checked=true
+  return hint
+}
+function bindAccount(account){
+  clearTimeout(expiryTimer)
+  account.file=source.google.file
+  googleSession=account
+  googleMessage=''
+  expiryTimer=setTimeout(()=>{
+    if(googleSession!==account) return
+    disconnectGoogle()
+    googleMessage='Accès Google expiré. Tes saisies restent sur cet appareil.'
+    if($('#googleInfo')||googleFrame) googlePanel()
+    refreshStatus()
+  },Math.max(0,account.deadline-Date.now()))
+}
 function cancelLogin(){
   clearTimeout(loginTimer)
   pendingAccount?.close()
@@ -126,6 +193,7 @@ function cancelLogin(){
 async function showLogin(message=''){
   const at=epoch
   cancelLogin()
+  const hint=loginOptions()
   outputError(message)
   connection.textContent='Préparation de la connexion…'
   try {
@@ -135,9 +203,9 @@ async function showLogin(message=''){
     frame.title='Connexion Google'
     frame.className='googleFrame'
     frame.onload=()=>{
-      if(frame===loginFrame) frame.contentWindow.postMessage({client:envelope.client},location.origin)
+      if(frame===loginFrame) frame.contentWindow.postMessage({client:envelope.client,hint},location.origin)
     }
-    frame.src='google.html?v=2'
+    frame.src='google.html?v=6'
     loginFrame=frame
     connection.replaceChildren(frame)
   } catch {
@@ -149,7 +217,7 @@ async function showLogin(message=''){
 function selectAccess(account){
   const {client,picker,accessFile}=envelope
   dialog('Autoriser Tempo',`<p>Pour la première connexion, sélectionne « Tempo · Accès privé » dans Google Drive. Si ce fichier n’apparaît pas, vérifie le compte choisi.</p>
-    <iframe title="Fichier privé Tempo" class="googleFrame chooseFile" src="google.html?v=2"></iframe>`,null,true)
+    <iframe title="Fichier privé Tempo" class="googleFrame chooseFile" src="google.html?v=6"></iframe>`,null,true)
   const frame=$('iframe',modal)
   loginFrame=frame
   frame.onload=()=>{
@@ -167,22 +235,19 @@ async function openAccount(account,allowPicker){
     source=result.source
     Object.assign(source.google,{client:envelope.client,picker:envelope.picker})
     db=model(result.changes)
-    account.file=source.google.file
     session=result
-    googleSession=account
+    session.remember=account.remember
+    if(account.remember&&validEmail(account.email)){
+      try{localStorage.setItem(hintKey,account.email)}catch{forgetAccount()}
+    }else forgetAccount()
+    bindAccount(account)
     pendingAccount=null
     cancelLogin()
-    expire=Date.now()+30*60*1000
+    expire=idleDeadline()
     gate.hidden=true
     app.hidden=false
-    expiryTimer=setTimeout(()=>{
-      if(googleSession!==account) return
-      disconnectGoogle()
-      googleMessage='Accès Google expiré. Tes saisies restent sur cet appareil.'
-      if($('#googleInfo')||googleFrame) googlePanel()
-      refreshStatus()
-    },Math.max(0,account.deadline-Date.now()))
     go('home')
+    if(account.remember&&!savedHint()) notice('Adresse indisponible. Ton carnet reste ouvert dans cet onglet.')
     if(result.migrated) notice('Tes anciennes saisies ont été récupérées sur cet appareil.')
   }catch(err){
     if(!current()) return
@@ -219,6 +284,7 @@ window.addEventListener('message',event=>{
   if(typeof message?.token!=='string'||!message.token||!Number.isFinite(message.lifetime)||message.lifetime<=30)
     return showLogin('Autorisation Google non confirmée.')
   pendingAccount=new GoogleSession({},message.token,Math.min(3600,message.lifetime))
+  pendingAccount.remember=remember.checked
   loginTimer=setTimeout(()=>{
     if(!pendingAccount) return
     epoch++
@@ -236,6 +302,7 @@ function go(next,id='',stay=false) {
   if(!stay) window.scrollTo(0,0)
 }
 function render(){
+  refreshCalendar()
   clearInterval(clockTimer)
   const pages={home,plan,logs,stats,diet,profile,library,session:detail,settings,training:trainingView}
   app.innerHTML=`<header><div class="head inner">
@@ -253,11 +320,11 @@ function render(){
 }
 const heading=(title,actions='',kicker='')=>`<div class="heading"><div>${kicker?`<div class="eyebrow">${esc(kicker)}</div>`:''}<h1>${esc(title)}</h1></div><div class="actions">${actions}</div></div>`
 const empty=(title,text,action='')=>`<div class="empty panel">${icon('plan')}<h3>${title}</h3><p>${text}</p>${action}</div>`
-function sessionCard(p,i) {
+function sessionCard(p) {
   return `<button type="button" class="sessionCard panel" data-a="open" data-id="${esc(p.id)}">
     <div class="row"><span class="eyebrow">${esc(date(p.date))}</span>${label(p)}</div>
     <div class="row"><strong class="display">${esc(p.title)}</strong><span class="diagonal">${icon('arrow')}</span></div>
-    <div class="sub">${icon('plan')}${join(p.moves.length+' exercices',p.block)}</div>
+    <div class="sub">${icon('plan')}${join(p.moves.length+' exercices',p.repeat?'Rappel du lundi':p.block)}</div>
     </button>`
 }
 function home(){
@@ -265,11 +332,12 @@ function home(){
   const complete=orderedLogs().filter(l=>l.fields[1]==='Réalisée')
   const remaining=planned.filter(p=>!['Réalisée','Annulée'].includes(state(p)))
   const next=remaining.find(p=>!running(p.id)&&p.date>=today())||remaining.find(p=>!running(p.id))||planned[0]
-  const week=next?.week
-  const rate=planned.length?Math.round(100*complete.length/planned.length):0
+  const week=db.activeWeek||next?.week
+  const list=planned.filter(p=>p.week===week)
+  const done=list.filter(p=>state(p)==='Réalisée').length
+  const rate=list.length?Math.round(100*done/list.length):0
   const user=db.profile.B4.trim().split(/\s+/)[0]
   const title=session.role==='coach'?`Suivi de ${user||'l’athlète'}`:`Bonjour${user?', '+user:''}`
-  const list=planned.filter(p=>p.week===week)
   return `${heading(title,btn('log','Saisir une séance','plus','secondary'),session.role==='coach'?'Espace coach':'Espace athlète')}
     <div class="heroGrid">
     ${next?`<section class="hero panel">
@@ -281,7 +349,7 @@ function home(){
       <section class="panel progress">
       <div class="row"><h2>Progression</h2>${btn('page','Stats','stats','link','stats')}</div>
       <div class="meter"><div class="ring"><svg viewBox="0 0 110 110" aria-hidden="true"><circle cx="55" cy="55" r="48"/><circle cx="55" cy="55" r="48" pathLength="100" stroke-dasharray="${Math.min(rate,100)} 100"/></svg><strong>${rate}<small>%</small></strong></div>
-        <div><b>${complete.length} <span>/ ${planned.length}</span></b><p>Séances réalisées</p></div></div>
+        <div><b>${done} <span>/ ${list.length}</span></b><p>Séances de la semaine</p></div></div>
       <div class="line"><span>Dernière séance</span><b>${complete.length?compact(complete[0].fields[0]):'Aucune'}</b></div>
       <div class="line"><span>Objectif</span><b>${pretty(db.profile.D4)}</b></div>
       </section>
@@ -293,24 +361,38 @@ function home(){
 function plan(){
   const weeks=Map.groupBy?Map.groupBy(schedule(),p=>p.week):schedule().reduce((m,p)=>m.set(p.week,[...(m.get(p.week)||[]),p]),new Map())
   const drafts=db.plans.filter(p=>!p.title)
+  const cards=([week,list])=>`<div class="sectionheading"><h2>Semaine ${esc(week||'—')}</h2><span class="sub">${week===db.activeWeek?'En cours · ':''}${list.length} séance${list.length===1?'':'s'}</span></div><div class="cards">${list.map(sessionCard).join('')}</div>`
+  const previous=[],upcoming=[]
+  for(const entry of weeks) (+entry[0]<+db.activeWeek?previous:upcoming).push(entry)
   return heading('Programme',btn('editplan','Ajouter une séance','plus','primary'),'Planification')+
-    Array.from(weeks,([week,list])=>`<div class="sectionheading"><h2>Semaine ${esc(week||'—')}</h2><span class="sub">${list.length} séance(s)</span></div><div class="cards">${list.map(sessionCard).join('')}</div>`).join('')+
+    (db.activeWeek?`<p class="rotationNote">Le dimanche reprend la séance du lundi. Chaque semaine, Tempo décale l’ordre des trois séances du coach et programme les trois semaines suivantes.</p>`:'')+
+    upcoming.map(cards).join('')+
+    (previous.length?`<details class="pastWeeks"><summary>Semaines précédentes (${previous.length})</summary>${previous.reverse().map(cards).join('')}</details>`:'')+
     (drafts.length?`<h2 class="sectionheading">Brouillons</h2>`+drafts.map(p=>`<article class="row panel padded"><div><h3>Semaine ${esc(p.week)}</h3><p>Cette ligne incomplète ne compte pas comme séance planifiée.</p></div>${btn('editplan','Compléter','edit','secondary',p.id)}</article>`).join(''):'')
 }
 const spaced=t=>esc(t).replace(/(\d)à(?=\d)/g,'$1 à ').replace(/(\d)(kg|min|s)\b/g,'$1 $2')
+const phaseText=split=>split.map(p=>`${p.sets} × ${p.reps.replace(' à ','–')} rép. à ${p.kg} kg`).join(' puis ')
+const repIssue=m=>/kg/i.test(m.reps)
+function warning(m,split){
+  if(repIssue(m)) return `<small class="flag">Répétitions à confirmer. Le fichier indique « ${spaced(m.reps)} ».</small>`
+  return !split&&/kg\s*\/?\s*\d/i.test(m.load)?'<small class="flag">Charge à confirmer avec le coach</small>':''
+}
 function detail(){
   const p=db.plans.find(p=>p.id===current)
   if(!p) return plan()
   const log=linked(p.id)
   const rows=p.moves.map((m,i)=>{
-    const flag=/kg\s*\d/i.test(m.load)||/kg/i.test(m.reps)
-    return `<tr><td>${number(i+1)}</td><th scope="row">${esc(m.name)}${flag?'<small class="flag">À confirmer avec le coach</small>':''}</th>
-      ${['sets','reps','load','tempo'].map((k,j)=>`<td data-label="${esc(source.planLabels[6+j])}">${spaced(m[k])||'—'}</td>`).join('')}</tr>`
+    const split=phases(m)
+    const cells=split?[m.sets,split.map(p=>p.reps).join(' / '),split.map(p=>p.kg+' kg').join(' / '),'Top set / Back-off']:
+      [m.sets,repIssue(m)?'À confirmer':m.reps,m.load,m.tempo]
+    return `<tr><td>${number(i+1)}</td><th scope="row">${esc(m.name)}${warning(m,split)}${split?`<small class="phaseText">${phaseText(split)}</small>`:''}</th>
+      ${cells.map((v,j)=>`<td data-label="${esc(source.planLabels[6+j])}">${spaced(v)||'—'}</td>`).join('')}</tr>`
   })
   return `${btn('page',returnPage==='home'?'Accueil':'Programme','back','plain back',returnPage)}
     ${heading(p.title,tool('editplan','Modifier la séance','edit',p.id)+btn('log',log?'Modifier le suivi':'Saisir le suivi','logs','secondary',p.id),'Semaine '+p.week+'  /  '+date(p.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}
     ${state(p)==='Réalisée'||running(p.id)?'':`<section class="panel kickoff"><div><h3>Suivi en direct</h3><p>Note tes séries au fil de la séance. La durée sera calculée automatiquement.</p></div>${btn('start','Démarrer la séance','timer','primary',p.id)}</section>`}
     <section class="panel padded recap"><div class="meta">${label(p)}<span>${icon('plan')}${esc(p.block)} · ${p.moves.length} exercices</span><span>${icon('timer')}Repos ${spaced(p.rest)||'—'}</span><span>RPE ${esc(p.rpe||'—')} · RIR ${esc(p.rir||'—')}</span></div>
+    ${p.rotation?`<p>${p.repeat?'Rappel du lundi · Bilan séparé':'Rotation automatique de Tempo'}</p>`:''}
     ${p.note?`<p>${esc(p.note.replace(/\s+/g,' '))}</p>`:''}</section>
     <section class="panel table"><table><thead><tr><th>N°</th><th>Exercice</th><th>Séries</th><th>Répétitions</th><th>Charge</th><th>Tempo</th></tr></thead><tbody>${rows.join('')}</tbody></table></section>
     <details class="panel padded"><summary>Charge, RPE et RIR</summary>${source.tips.slice(0,3).map(t=>`<p>${esc(t)}</p>`).join('')}</details>`
@@ -527,17 +609,6 @@ function editPlan(id) {
 }
 let clockTimer,activeSave=null
 const emptySet=()=>({kg:'',count:''})
-// Store proposed targets separately. An empty field after an edit must stay empty.
-function prepareMove(move){
-  const timed=/\d\s*(?:s|sec|secondes?)\b/i.test(move.reps)
-  const fixedSets=/^\d+$/.test(move.sets)&&+move.sets>0&&+move.sets<=50
-  const kg=move.load.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i)?.[1]
-  const count=move.reps.trim().match(/^(\d+)\s*(?:s|sec|secondes?|rép(?:étitions?)?s?\.?)?$/i)?.[1]
-  const results=Array.from({length:fixedSets?+move.sets:1},()=>({
-    ...emptySet(),suggested:fixedSets?{kg,count}:{}
-  }))
-  return {...move,done:false,timed,results}
-}
 function setValue(set,key,includePlan){
   return (includePlan?set.suggested?.[key]:undefined)??set[key]
 }
@@ -586,24 +657,56 @@ async function startTraining(id,button){
     if(token===epoch) notice('Démarrage impossible. Vérifie le stockage de cet appareil.')
   }
 }
+function rangeButtons(range,timed,index){
+  if(!range) return ''
+  const [low,high]=range.map(Number)
+  const span=high-low
+  const choices=span<=5?Array.from({length:span+1},(_,i)=>low+i):
+    timed&&span===15?[low,low+5,low+10,high]:[low,high]
+  return `<div class="rangePicks" role="group" aria-label="Série ${index+1} · ${timed?'Secondes':'Répétitions'}">${choices.map(n=>
+    btn('pickcount',String(n)+(timed?' s':''),'','',n)).join('')}</div>`
+}
 function setRow(move,set,index){
   const unit=move.timed?'Secondes':'Répétitions'
-  const range=move.reps.trim().match(/^(\d+)\s*(?:à|[-–])\s*(\d+)\s*(s|sec|secondes?)?$/i)
-  const hint=range&&!!range[3]===move.timed?range[1]+' à '+range[2]:'—'
+  const {kg,count,range}=target(move,index)
+  const hint=range?range.join(' à '):count||'—'
+  const bodyWeight=/^pdc$/i.test(move.load.trim())
   const input=(key,title,mode,placeholder)=>`<label>${title}<input type="text" inputmode="${mode}" data-part="${key}" value="${esc(setValue(set,key,true))}" placeholder="${placeholder}" maxlength="12" autocomplete="off" ${set.skipped?'disabled':''} aria-label="${esc(move.name)} · Série ${index+1} · ${title}"></label>`
-  return `<div class="setRow${set.skipped?' skipped':''}" data-set="${index}"><b>${number(index+1)}</b>${input('kg','Charge (kg)','decimal',/^pdc$/i.test(move.load)?'PDC':'—')}${input('count',unit,'numeric',hint)}${tool('skipset',(set.skipped?'Rétablir':'Ignorer')+' la série '+(index+1),set.skipped?'back':'close')}</div>`
+  return `<div class="setRow${set.skipped?' skipped':''}" data-set="${index}"><b>${number(index+1)}</b>${input('kg',bodyWeight?'Lest (kg)':'Charge (kg)','decimal',bodyWeight?'PDC':kg||'—')}${input('count',unit,'numeric',hint)}${tool('skipset',(set.skipped?'Rétablir':'Ignorer')+' la série '+(index+1),set.skipped?'back':'close')}${set.skipped?'':rangeButtons(range,move.timed,index)}</div>`
+}
+function missingTargets(move){
+  const missing=[]
+  move.results.forEach((set,index)=>{
+    if(set.skipped) return
+    const planned=target(move,index)
+    for(const key of ['kg','count']){
+      if(planned[key]&&!setValue(set,key,true)) missing.push({set,key,value:planned[key]})
+    }
+  })
+  return missing
+}
+function hasGaps(move){
+  return missingTargets(move).length>0||move.results.some((set,index)=>
+    !set.skipped&&!setValue(set,'count',true)&&(target(move,index).range||repIssue(move)))
+}
+function refreshMoveHints(card,move){
+  $('[data-a="fillgaps"]',card).hidden=!missingTargets(move).length
+  $('.incomplete',card).hidden=!move.done||!hasGaps(move)
 }
 function exerciseCard(m,i,open){
-  const flag=/kg\s*\d/i.test(m.load)||/kg/i.test(m.reps)
+  const split=phases(m)
+  const plan=split?phaseText(split):`${spaced(m.sets)} ${repIssue(m)?'séries':'× '+spaced(m.reps)}${m.load?' · '+spaced(m.load):''}`
+  const method=split?'Top set puis back-off':m.tempo?'Tempo '+m.tempo:''
   return `<article class="trackMove panel" data-index="${i}">
     <div class="moveHeading">
       <label class="tick"><input type="checkbox" data-part="done" ${m.done?'checked':''} aria-label="${esc(m.name)} terminé"><span>${icon('check')}</span></label>
       <button type="button" class="expand" data-a="expand" aria-expanded="${open}" aria-controls="sets-${i}">
-        <span><strong>${esc(m.name)}</strong><small>Prévu · ${spaced(m.sets)} × ${spaced(m.reps)}${m.load?' · '+spaced(m.load):''}</small>${flag?'<small class="flag">À confirmer avec le coach</small>':''}</span>${icon('next')}
+        <span><strong>${esc(m.name)}</strong><small>Prévu · ${plan}</small>${warning(m,split)}<small class="incomplete flag" ${m.done&&hasGaps(m)?'':'hidden'}>Série à compléter</small></span>${icon('next')}
       </button>
     </div>
     <div class="sets" id="sets-${i}" ${open?'':'hidden'}>
-      <div class="sub">${join(m.tempo?'Tempo '+m.tempo:'',m.timed?'Durée en secondes':'')}</div>
+      <div class="sub">${join(method,/^pdc$/i.test(m.load.trim())?'Poids du corps': '',m.timed?'Durée en secondes':'')}</div>
+      <button type="button" class="link fillGaps" data-a="fillgaps" ${missingTargets(m).length?'':'hidden'}>Compléter les champs vides avec le prévu</button>
       <div class="setRows">${m.results.map((set,index)=>setRow(m,set,index)).join('')}</div>
       <div class="row">${btn('addset','Ajouter une série','plus','plain')}${btn('unit',m.timed?'En répétitions':'En secondes','','plain')}</div>
     </div></article>`
@@ -675,8 +778,10 @@ function liveInput(input){
     move.done=input.checked
     $('#counter').textContent=doneCount(run)+' / '+run.moves.length+' exercices'
     $('#workProgress').value=doneCount(run)
-    toggleSets(card,!move.done)
-    if(move.done) {
+    const incomplete=move.done&&hasGaps(move)
+    toggleSets(card,!move.done||incomplete)
+    if(incomplete) notice('Complète les séries ou ignore celles que tu n’as pas faites.')
+    else if(move.done) {
       const next=$$('.trackMove').find((c,i)=>!run.moves[i].done)
       if(next) toggleSets(next,true)
     }
@@ -686,6 +791,7 @@ function liveInput(input){
     delete set.suggested?.[input.dataset.part]
     input.removeAttribute('aria-invalid')
   }
+  refreshMoveHints(card,move)
   saveTraining(run)
 }
 function moveAction(button,action){
@@ -693,12 +799,24 @@ function moveAction(button,action){
   const run=running(current)
   const move=run.moves[+card.dataset.index]
   if(action==='expand') return toggleSets(card,$('.sets',card).hidden)
-  if(action==='skipset'){
+  if(action==='pickcount'){
+    const input=$('[data-part="count"]',button.closest('.setRow'))
+    input.value=button.dataset.id
+    return liveInput(input)
+  }
+  if(action==='fillgaps'){
+    for(const {set,key,value} of missingTargets(move)){
+      set.suggested??={}
+      set.suggested[key]=value
+    }
+    card.outerHTML=exerciseCard(move,+card.dataset.index,true)
+  }else if(action==='skipset'){
     const row=button.closest('.setRow')
     const index=+row.dataset.set
     const set=move.results[index]
     set.skipped=!set.skipped
     row.outerHTML=setRow(move,set,index)
+    refreshMoveHints(card,move)
     if(move.done&&move.results.every(s=>s.skipped)){
       const done=$('[data-part="done"]',card)
       done.checked=false
@@ -758,7 +876,11 @@ function finishTraining(id) {
   const suggested=!f.slice(6,9).some(Boolean)&&preferred
   if(suggested) f.splice(6,3,...preferred.values)
   const n=doneCount(run)
-  const info=`<p>${n} exercice${n===1?'':'s'} coché${n===1?'':'s'} sur ${run.moves.length}. Vérifie le bilan avant de l’enregistrer.</p>`
+  const gaps=run.moves.filter(m=>m.done&&hasGaps(m)).map(m=>m.name)
+  const unchecked=run.moves.filter(m=>!m.done&&m.results.some(s=>!s.skipped&&(s.kg||s.count))).map(m=>m.name)
+  const info=`<p>${n} exercice${n===1?'':'s'} coché${n===1?'':'s'} sur ${run.moves.length}. Vérifie le bilan avant de l’enregistrer.</p>`+
+    (gaps.length?`<p class="flag">Séries incomplètes pour ${esc(gaps.join(', '))}. Reviens à la séance pour les compléter. Les valeurs manquantes resteront vides.</p>`:'')+
+    (unchecked.length?`<p class="flag">Exercices à cocher pour valider les valeurs proposées · ${esc(unchecked.join(', '))}. Seules tes saisies seront reprises pour ces exercices.</p>`:'')
   const select=review.choices.length?`<label class="full">Série repère pour le coach<select id="pickResult">
     <option value="">Saisie libre</option>${review.choices.map((choice,i)=>`<option value="${i}" ${suggested===choice?'selected':''}>${esc(choice.label)}</option>`).join('')}
     </select></label>`:''
@@ -860,12 +982,45 @@ function disconnectGoogle(){
   sentLogs.clear()
   refreshStatus()
 }
+async function renewGoogle(message,frame){
+  const ref=session
+  const current=()=>session===ref&&googleFrame===frame
+  if(message.error||!message.token||!Number.isFinite(message.lifetime)||message.lifetime<=30){
+    googleMessage=message.error||'Autorisation Google non confirmée.'
+    return googlePanel()
+  }
+  const account=new GoogleSession({},message.token,Math.min(3600,message.lifetime))
+  try{
+    const result=await unlock(envelope,account,current)
+    if(!current()||!account.active||result.member!==ref.member||result.role!==ref.role) throw Error()
+    googleSession?.close()
+    bindAccount(account)
+    googleMessage='Compte reconnecté. Tu peux reprendre les échanges avec Google.'
+  }catch{
+    account.close()
+    if(!current()) return
+    googleMessage='Reconnexion impossible. Vérifie ton réseau et utilise le même compte Google.'
+  }
+  googleFrame=null
+  googlePanel()
+  refreshStatus()
+}
 function googlePanel(){
   const g=googleSession,config=source.google
   if(!config?.file) return dialog('Google','<p>Recharge la page pour obtenir la configuration du classeur.</p>')
   const link=`<a class="sheetLink" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(config.file)}/edit" rel="noopener noreferrer" target="_blank">Ouvrir le classeur du coach ↗</a>`
   const info=`<p id="googleInfo" role="status">${esc(googleStatus())}</p>`
-  if(!g?.active) return dialog('Reconnexion Google',info+btn('lock','Fermer le carnet et me reconnecter','lock','primary'))
+  if(!g?.active){
+    dialog('Reconnexion Google',info+`<p>Ton carnet reste ouvert. Reconnecte le même compte pour utiliser Drive et Sheets.</p>
+      <iframe title="Reconnexion Google" class="googleFrame" src="google.html?v=6"></iframe>`+btn('disconnect','Se déconnecter','','plain'))
+    const frame=$('iframe',modal)
+    googleFrame=frame
+    frame.dataset.purpose='renew'
+    frame.onload=()=>{
+      if(frame===googleFrame&&session) frame.contentWindow.postMessage({client:config.client,hint:session.remember?savedHint():''},location.origin)
+    }
+    return
+  }
   dialog('Compte Google',`${info}
     <h3>Suivi partagé</h3>
     <p>${g.access==='edit'?'Classeur vérifié · Écriture autorisée.':'Sélectionne le fichier partagé pour vérifier tes droits.'} Une fois activé, chaque bilan enregistré pendant cette connexion envoie ses 12 champs, y compris le ressenti et le détail des séries, aux personnes ayant accès au classeur.</p>
@@ -874,7 +1029,7 @@ function googlePanel(){
     <div class="stack">${btn('backup','Sauvegarder maintenant','lock')}
     ${btn('enableDrive',g.autoDrive?'Arrêter les copies automatiques':'Sauvegarder après chaque bilan','check')}
     ${btn('restore','Retrouver une sauvegarde','down')}</div>
-    <div class="gBottom">${btn('disconnect','Se déconnecter','','plain')}<span>Accès temporaire</span></div>`)
+    <div class="gBottom">${btn('disconnect','Se déconnecter','','plain')}<span>${savedHint()?'Compte mémorisé':'Accès temporaire'}</span></div>`)
   refreshStatus()
 }
 function openGoogleFrame(purpose='coach',id=''){
@@ -885,7 +1040,7 @@ function openGoogleFrame(purpose='coach',id=''){
   const prompt=diet?'Choisis la diète à lire. Le fichier restera inchangé.':id?
     'Choisis le classeur du coach pour y envoyer les 12 champs du bilan sélectionné, y compris le ressenti et les séries.':'Choisis le fichier partagé. Tempo vérifiera ton accès avant tout envoi.'
   dialog(diet?'Diète du coach':'Classeur du coach',
-    `<p>${prompt}</p><iframe title="Autorisation Google" class="googleFrame chooseFile" src="google.html?v=2"></iframe>`,null,true)
+    `<p>${prompt}</p><iframe title="Autorisation Google" class="googleFrame chooseFile" src="google.html?v=6"></iframe>`,null,true)
   const frame=$('iframe',modal)
   googleFrame=frame
   frame.dataset.purpose=purpose
@@ -896,9 +1051,10 @@ function openGoogleFrame(purpose='coach',id=''){
   }
 }
 window.addEventListener('message',async event=>{
-  if(!session||!googleReply(event,googleFrame,true)) return
+  if(!session||!googleReply(event,googleFrame,googleFrame?.dataset.purpose!=='renew')) return
   const message=event.data
   const {purpose,report,rev}=googleFrame.dataset
+  if(purpose==='renew') return renewGoogle(message,googleFrame)
   googleFrame=null
   if(purpose==='diet'||report){
     closeModal()
@@ -1125,6 +1281,7 @@ document.addEventListener('click',async e=>{
   const token=epoch
   while(activeSave) await activeSave.promise
   if(token!==epoch) return
+  refreshCalendar()
   switch(a) {
     case 'lock':return lock()
     case 'close':return closeModal()
@@ -1132,7 +1289,7 @@ document.addEventListener('click',async e=>{
     case 'open':return go(running(id)?'training':'session',id)
     case 'start':return startTraining(id,button)
     case 'resume':return go('training',id)
-    case 'expand':case 'addset':case 'unit':case 'skipset':return moveAction(button,a)
+    case 'expand':case 'addset':case 'unit':case 'skipset':case 'fillgaps':case 'pickcount':return moveAction(button,a)
     case 'finish':return finishTraining(id)
     case 'discard':{
       const run=running(id)
@@ -1160,7 +1317,7 @@ document.addEventListener('click',async e=>{
         try{await update(id,null)}catch{notice('Suppression impossible. Rouvre ton carnet.')}
       }
       return
-    case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>La session se verrouille après 30 minutes d’inactivité. La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
+    case 'help':return dialog('Mode d’emploi',`<p>Ouvre une séance et choisis « Démarrer la séance ». Coche les exercices et note tes résultats. « Terminer la séance » prépare le bilan. Vérifie la série repère et renseigne ton ressenti, puis enregistre pour ajouter une ligne dans le suivi Excel.</p><p>${session.remember?'Cet onglet reste ouvert. Utilise le cadenas pour verrouiller le carnet.':'Le carnet se verrouille après 30 minutes d’inactivité.'} La durée continue de s’écouler. Tu peux la corriger dans le bilan.</p>${source.guide.map(s=>`<p>${esc(s)}</p>`).join('')}${btn('exchange','Échanges','transfer')}`)
     case 'export':return exportPanel()
     case 'dietimport':return $('#dietFile').click()
     case 'dietgoogle':return loadGoogleDiet()
@@ -1176,7 +1333,10 @@ document.addEventListener('click',async e=>{
       googleMessage=''
       return googlePanel()
     }
-    case 'disconnect':return lock()
+    case 'disconnect':
+      if(!forgetAccount()) notice('Impossible d’effacer cette adresse sur cet appareil.')
+      remember.checked=false
+      return lock()
     case 'backup':return syncToGoogle('',false,true)
     case 'restore':return restoreDrive()
     case 'openCopy':return reviewImport(googleSession.download(id))

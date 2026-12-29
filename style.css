@@ -63,7 +63,11 @@ label{display:grid;align-content:start;gap:7px;min-width:0;font-size:.9rem;font-
 #enter p{font-size:1.04rem;max-width:365px}
 .search{border:1px solid #414440;display:flex;align-items:center;border-radius:11px;background:#1c1e1b;gap:4px;padding-right:6px}
 .search input{padding:16px;background:none;border:0;box-shadow:none;font-size:16px}
-#connection{margin:28px 0 12px}
+#connection{margin:15px 0 12px}
+#rememberLabel{margin-top:18px;display:flex;align-items:flex-start;gap:11px;cursor:pointer;line-height:1.42}
+#rememberLabel input{flex-shrink:0;accent-color:var(--lime);width:20px;height:20px;margin:0}
+#rememberLabel small{display:block;color:var(--mute);font-size:.82rem;font-weight:450;margin-top:3px}
+#forget{margin-top:6px;min-height:40px}
 #connection button{width:100%;margin-bottom:8px}
 #enter .members{font-size:.87rem}
 .members a,.privacy a{color:var(--lime);text-underline-offset:3px}
@@ -126,7 +130,14 @@ nav{align-self:stretch;gap:clamp(12px,1.55vw,24px)}
 .line b{font-weight:560;text-align:right}
 .line:last-child{padding-bottom:0}
 .sectionheading{margin:35px 0 17px}
-.cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:1180px){
+  .cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sessionCard .row{flex-wrap:wrap}
+}
+.rotationNote{max-width:65ch}
+.pastWeeks{margin-top:30px}
+.phaseText{display:block;color:var(--lime);font-weight:550;margin-top:5px}
 .sessionCard{text-align:left;display:block;padding:21px 23px;font-weight:500;transition:background .2s,border-color .2s}
 .sessionCard:hover{background:#20231c;border-color:#637340;color:white}
 .sessionCard .eyebrow{font-size:.7rem;letter-spacing:.085em;color:#cecfc9}
@@ -370,6 +381,11 @@ dialog #toast{bottom:20%;width:min(380px,85vw)}
 .setRow label{font-size:.8rem;color:var(--mute)}
 .setRow input{font-size:16px;scroll-margin:245px 0 100px;color:var(--ink);font-variant-numeric:tabular-nums}
 .setRow input[aria-invalid=true]{border-color:#f8a77c}
+.setRow input[placeholder*=" à "]::placeholder,.setRow input[placeholder="PDC"]::placeholder{color:#d1d8c6;opacity:1}
+.rangePicks{grid-column:2/-1;display:flex;gap:5px;max-width:355px}
+.rangePicks button{flex:1;min-width:0;min-height:40px;border:1px solid #42483a;border-radius:9px;color:var(--lime);background:#262a21;font-size:.92rem;font-variant-numeric:tabular-nums}
+.rangePicks button:active{color:var(--bg);background:var(--lime)}
+.sets .fillGaps{font-size:.87rem;min-height:42px;text-align:left}
 .sets .plain{font-size:.85rem;color:#c5cabf}
 .endRun{display:flex;justify-content:center;margin-top:25px}
 .review{padding:14px;background:#232622;border-radius:10px}

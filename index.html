@@ -9,9 +9,9 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; frame-src 'self'; connect-src 'self' https://www.googleapis.com https://sheets.googleapis.com; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Tempo — Carnet d’entraînement</title>
 <link rel="icon" href="assets/tempo.svg">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <link rel="preload" href="assets/anton.woff2" as="font" type="font/woff2" crossorigin>
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </head>
 <body>
 <main id="gate">
@@ -27,7 +27,9 @@
     <div id="enter">
       <div class="lockmark" data-icon="lock"></div>
       <h2>Accès privé</h2>
-      <p>Choisis ton compte Google pour retrouver ton programme et tes séances.</p>
+      <p id="loginIntro">Choisis ton compte Google pour retrouver ton programme et tes séances.</p>
+      <label id="rememberLabel"><input type="checkbox" id="remember" autocomplete="off" checked><span>Mémoriser mon compte sur cet appareil<small>Adresse enregistrée ici · Cet onglet reste déverrouillé. À décocher sur un appareil partagé.</small></span></label>
+      <button id="forget" type="button" class="link" hidden>Oublier ce compte</button>
       <div id="connection"></div>
       <p id="error" role="alert"></p>
       <p class="members">Tempo accède uniquement aux fichiers Drive que tu sélectionnes ou qu’il crée. <a href="confidentialite.html" target="_blank" rel="noopener noreferrer">Confidentialité</a></p>
